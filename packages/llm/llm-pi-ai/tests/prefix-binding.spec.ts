@@ -131,6 +131,19 @@ describe('Anthropic thinking prefix binding', () => {
     expect(wire(server.requests[1])).toContain('toolu_first')
   })
 
+  it('treats a changed tool list as a changed prefix', async () => {
+    const { server, run } = await setup('anthropic-messages', [{ events: frames('first', true) }, { events: frames('second', false) }])
+    const first = await run([user('Look up the value.')])
+    const ctx = contexts[0] as Context
+    const extraTool = { name: 'extra', description: 'Another tool.', parameters: { type: 'object', properties: {} } }
+    await assemble(ctx, {
+      provider: 'route', model: 'model', tools: [tool, extraTool], system: 'system',
+      messages: [user('Look up the value.'), first, result(callId(first), 'value')],
+    })
+    expect(wire(server.requests[1])).not.toContain('"signature":"first"')
+    expect(wire(server.requests[1])).toContain('toolu_first')
+  })
+
   it('omits thinking whose replay state records no prefix digest', async () => {
     const { server, run } = await setup('anthropic-messages', [{ events: frames('first', true) }, { events: frames('second', false) }])
     const first = await run([user('Look up the value.')])
