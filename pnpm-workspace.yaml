@@ -16,6 +16,9 @@ packages:
 
 overrides:
   'extract-zip>yauzl': '3.4.0'
+  # Keep the qualified, patched pi-ai release for the native model provider;
+  # OAR 0.107 resolves its own copy for the embedded external runtimes.
+  '@deepseek-ai/dsh-llm-pi-ai>@earendil-works/pi-ai': '1.3.0'
   '@deepseek-ai/cosmokit': 'link:vendor/cosmokit'
   '@deepseek-ai/schemastery': 'link:vendor/schemastery'
 
@@ -55,8 +58,8 @@ allowBuilds:
   msgpackr-extract: false
 
 minimumReleaseAgeExclude:
-  # Native Codex and Claude tests qualify this exact release with its local patches.
-  - '@botiverse/oar@0.67.0'
+  # Native Claude tests qualify this exact release.
+  - '@botiverse/oar@0.107.0'
   # Office engines and their API are qualified and released together by the kit repository.
   - '@deepseek-ai/libreoffice-kit@0.1.5'
   - '@deepseek-ai/libreoffice-kit-darwin-arm64@0.1.5'
@@ -108,7 +111,6 @@ minimumReleaseAgeExclude:
   # Desktop packaging requires this Electron fingerprint with node-addon-require-builtin 0.1.9.
   - electron@44.7.0
 patchedDependencies:
-  '@botiverse/oar@0.67.0': patches/@botiverse__oar@0.67.0.patch
   '@earendil-works/pi-ai@1.3.0': patches/@earendil-works__pi-ai@1.3.0.patch
   '@electron/osx-sign@1.3.3': patches/@electron__osx-sign@1.3.3.patch
   '@fortune-sheet/core@1.0.4': patches/@fortune-sheet__core@1.0.4.patch
