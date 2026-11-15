@@ -482,6 +482,19 @@ interface LlmConfigurableProvider {
   provider: string
   /** Human-readable provider name for configuration surfaces. */
   displayName: string
+  /**
+   * Installed provider whose endpoint, protocol, authentication, and model
+   * catalog default this route. Present for a catalog-backed route, including
+   * an account alias whose route id differs from the provider id; absent for a
+   * route the adapter does not know as an installed provider.
+   */
+  catalogProvider?: string
+  /**
+   * Whether this route's canonical provider ships an account login the owning
+   * adapter offers, so a configuration surface may offer "add account" for it.
+   * Absent when the adapter draws no such distinction or the route has no login.
+   */
+  accountCapable?: boolean
   /** User-settings namespace whose section configures this provider. */
   settingsNs: string
   /**
@@ -847,6 +860,144 @@ interface LlmCallConfigAdapterDefaults {
 
 The [wire reference](../deepseek-llm-api-wire-extensions.md) defines the exact request headers, extension transaction, field versions, and receiver obligations. The shipped composition registers [`dsh_session_log`](../../packages/session/session-log-deepseek/README.md) as a lossless incremental canonical-log suffix and [`dsh_plugin_packages`](../../packages/llm/plugin-package-inventory-deepseek/README.md) as the complete active Loader-backed package set. These fields remain outside model messages and are absent from the pi-ai adapter path.
 
+## Provider accounts
+
+A catalog route serves one credential account, and the pi-ai adapter owns both the account records and the management surface a settings page calls. The `modelAccounts` Host service lists accounts, runs one native login attempt at a time, answers its prompts, cancels it, and removes one selected account's stored credential; a matching Remote namespace carries exactly those operations. A route id derives its account, so a persisted session keeps its account across restarts and configuration edits.
+
+Every value this surface returns is redacted: an account reference is opaque, a display label is masked, and no token, grant payload, provider account id, or full email address has a slot to ride in. Attempt identities and prompt identities are branded and minted by the Host; the page quotes them back. Account-record details, the envelope that binds an account to its vendor identity, and the login ordering rules live in the [pi-ai adapter reference](../../packages/llm/llm-pi-ai/README.md).
+
+```ts type-equiv
+/** Opaque address of one credential account; the account half of its route ids. */
+type AccountRef = Branded<'AccountRef'>
+```
+
+```ts type-equiv
+/** Opaque identity of one running login attempt. */
+type AttemptId = Branded<'AttemptId'>
+```
+
+```ts type-equiv
+/** Opaque identity of one question a login attempt waits on. */
+type PromptId = Branded<'PromptId'>
+```
+
+```ts type-equiv
+/** Whether a stored account can serve requests. */
+type ModelAccountStatus = 'authorized' | 'expired' | 'missing'
+```
+
+```ts type-equiv
+/** One notice a running login reported, restated in the neutral vocabulary. */
+interface ModelAccountNotice {
+  /** What the human should read or do next. */
+  readonly message: string
+  /** Page the notice refers to, when it refers to one. */
+  readonly url?: string
+  /** Code the human enters on that page, for a device-code grant. */
+  readonly code?: string
+}
+```
+
+```ts type-equiv
+/** One selectable answer of a login prompt. */
+interface ModelAccountPromptOption {
+  /** Value returned by the answer call. */
+  readonly id: string
+  /** Label shown to the human. */
+  readonly label: string
+}
+```
+
+```ts type-equiv
+/** One question a running login needs answered. */
+interface ModelAccountPrompt {
+  /** Attempt-local prompt identity; answers must quote the current one. */
+  readonly id: PromptId
+  /** Presentation the surface chooses for the answer. */
+  readonly kind: 'text' | 'secret' | 'select'
+  /** What to ask. */
+  readonly message: string
+  /** Placeholder for a free-text answer. */
+  readonly placeholder?: string
+  /** Choices for a select prompt. */
+  readonly options?: readonly ModelAccountPromptOption[]
+}
+```
+
+```ts type-equiv
+/** Lifecycle of one login attempt. */
+type ModelAccountAttemptPhase =
+  | 'starting'
+  | 'waiting'
+  | 'finishing'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+```
+
+```ts type-equiv
+/** One stored account as a settings surface may show it. */
+interface ModelAccountView {
+  /** Opaque stable account reference; the credential record id inside the `llm-pi-ai` scope. */
+  readonly accountRef: AccountRef
+  /** Canonical installed provider id this account belongs to. */
+  readonly catalogProvider: string
+  /** Masked human label; never a token, provider account id, or full email address. */
+  readonly displayLabel: string
+  /** Whether the account can serve requests, is re-authable, or is signed out. */
+  readonly status: ModelAccountStatus
+  /** Access-token expiry in epoch milliseconds, when the stored grant records one. */
+  readonly expiresAt?: number
+  /**
+   * Whether the stored credential carries a refresh token, so an expired access
+   * token can be renewed on the next request; false for a signed-out account,
+   * an api-key record, and a grant the provider issues without refresh.
+   */
+  readonly canRefresh?: boolean
+  /** Deterministic settings route id the account's primary route uses. */
+  readonly routeId: string
+  /** Settings route ids currently bound to this account, primary and aliases. */
+  readonly boundRoutes: readonly string[]
+  /** In-flight login attempt for this account, when one is running. */
+  readonly attemptId?: AttemptId
+}
+```
+
+```ts type-equiv
+/** One login attempt as a settings surface may show it. */
+interface ModelAccountAttemptView {
+  /** Attempt identity the other calls quote. */
+  readonly attemptId: AttemptId
+  /** Account being signed into. */
+  readonly accountRef: AccountRef
+  /** Canonical installed provider id of that account. */
+  readonly catalogProvider: string
+  /** Current lifecycle phase. */
+  readonly phase: ModelAccountAttemptPhase
+  /** Accumulated notices, oldest first; the surface renders them as a transcript. */
+  readonly notices: readonly ModelAccountNotice[]
+  /** The question currently blocking the flow, when one is unanswered. */
+  readonly prompt?: ModelAccountPrompt
+  /** Redacted terminal failure; present only in the `failed` phase. */
+  readonly error?: { readonly code: string; readonly message: string }
+}
+```
+
+```ts type-equiv
+/** One request to begin signing into an account. */
+interface ModelAccountStartLoginRequest {
+  /** Canonical installed provider id whose login runs, for example `openai-codex`. */
+  readonly catalogProvider: string
+  /**
+   * Existing account to re-authenticate. Omitted adds an account: the default
+   * account when it is signed out, otherwise a generated additional account.
+   */
+  readonly accountRef?: AccountRef
+  /** Method id the provider's flow declared; omitted uses the flow's first. */
+  readonly method?: string
+}
+```
+
 ## Service and provider contracts
 
 `LlmAdapter` is the provider contract: subclass, implement `stream()`, and register one adapter instance with `ctx.llm.registerAdapter(providers, adapter)`. `GenerateOptions.provider` selects the registered adapter; `GenerateOptions.model` is passed to that adapter and need not be registered at lifecycle start. Duplicate provider routes fail atomically. Optional `providerRetryPolicy()` is captured per route with normal defaults, while `providerInfo()` and asynchronous `listModels()` feed `LlmRuntime.listProviders()` / `listModels()` with detached selector metadata. That catalog is advisory rather than a request whitelist: the adapter remains authoritative and may accept unlisted model ids. One asynchronous `resolveModel()` query returns exact model identity plus optional correctness-sensitive context capacity, an adapter-configured `defaultMaxTokens`, and ordered model-owned reasoning ids with an optional deployment default; absent fields mean unavailable metadata or provider-owned behavior, not invalid catalog membership. The resolver receives optional cancellation and must settle promptly after abort. `LlmRuntime.resolveModelInfo()` validates and detaches the aggregate. At the final adapter boundary, `resolveCallConfig()` materializes the output default only when `maxTokens` is absent and validates and materializes reasoning, so direct calls cannot bypass either configured behavior; direct dispatch captures one registration before awaiting that resolution. The agent loop instead uses `prepareCall()` to keep the same registration across model resolution, durable header logging, and dispatch, retain detached context metadata from that exact lookup, and report which config fields the adapter defaulted. Adapter lookup happens at the terminal continuation of the `llm/stream` waterfall, so a listener may short-circuit the call or route a mutable one-shot request before lookup. AgentLoop observes a request attempt once the outer waterfall returns a stream handle; that limited boundary does not prove a lazy terminal adapter was constructed or began provider I/O. The `block-start` / `block-end` `index` correlation and the assembler together mean an adapter only has to emit well-formed chunks — block reassembly is not each adapter's problem. [architecture.md](../architecture.md#turn-flow) shows where `ctx.llm.stream()` and the `llm/stream` waterfall sit in one turn.
@@ -1169,6 +1320,146 @@ stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 Types: [FileAttachmentRef](attachment.md) · [ImageAttachmentRef](attachment.md) · [ImageRequestTarget](attachment.md)
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
+
+<a id="ctxmodelaccounts--modelaccounts"></a>
+
+### `ctx.modelAccounts` — `ModelAccounts`
+
+Account registry, login attempt coordinator, and local logout owner for the catalog providers this adapter serves.
+
+```ts cordis-catalog
+/**
+ * Read every account the surface may show, redacted.
+ * @returns one view per installed provider's default account, opened account, or running attempt.
+ */
+async list(): Promise<ModelAccountView[]>
+
+/**
+ * Begin signing into an account, or join the attempt already running for it.
+ * @param request - the provider, an optional existing account, and an optional method.
+ * @returns the attempt's current view; later phases arrive through {@link watchAttempt}.
+ * @throws {ModelAccountError} codes `REJECTED` (unknown provider/method) or `UNKNOWN_ACCOUNT`.
+ */
+async startLogin(request: ModelAccountStartLoginRequest): Promise<ModelAccountAttemptView>
+
+/**
+ * Answer the prompt currently blocking a login attempt.
+ * @param id - attempt identity from {@link startLogin} or {@link list}.
+ * @param prompt - the prompt identity the answer applies to.
+ * @param answer - the typed text or chosen option id.
+ * @throws {ModelAccountError} codes `UNKNOWN_ATTEMPT` or `STALE_PROMPT`.
+ */
+async answerPrompt(id: AttemptId, prompt: PromptId, answer: string): Promise<void>
+
+/**
+ * Withdraw a login attempt. A finished attempt is a no-op.
+ * @param id - attempt identity.
+ * @throws {ModelAccountError} code `UNKNOWN_ATTEMPT`.
+ */
+async cancelLogin(id: AttemptId): Promise<void>
+
+/**
+ * Remove one selected account's stored credential, keeping the identity
+ * tombstone that binds the reference to its vendor account; the provider-side
+ * grant is untouched (there is no remote revocation), and bound routes keep
+ * their binding and then fail closed until the account signs in again.
+ * @param account - account to sign out locally.
+ * @throws {ModelAccountError} codes `UNKNOWN_ACCOUNT` or `IN_USE` (a login for
+ *   the account is running, or another logout of it is already in progress).
+ */
+async logout(account: AccountRef): Promise<void>
+
+/**
+ * Follow one attempt until it settles.
+ * @param id - attempt identity.
+ * @param signal - stream lifetime; ending it never cancels the login.
+ * @returns every phase change, ending with the terminal view.
+ * @throws {ModelAccountError} code `UNKNOWN_ATTEMPT`.
+ */
+async *watchAttempt(id: AttemptId, signal: AbortSignal): AsyncIterable<ModelAccountAttemptView>
+
+/**
+ * Follow the account list; the first yield is the complete current state.
+ * @param signal - stream lifetime.
+ * @returns complete account views whenever anything they report changes.
+ */
+async *watch(signal: AbortSignal): AsyncIterable<ModelAccountView[]>
+
+/**
+ * Wake watchers whose reported facts changed: route bindings, roles or the
+ * account set. Called by the plugin after it re-resolves configuration.
+ */
+invalidate(): void
+```
+
+Source: [`packages/llm/llm-pi-ai/src/accounts.ts`](../../packages/llm/llm-pi-ai/src/accounts.ts)
+
+<a id="ctxmodelaccountscontroller--modelaccountscontroller"></a>
+
+### `ctx.modelAccountsController` — `ModelAccountsController`
+
+Host service backing the generated `ctx.remote.modelAccounts` namespace.
+
+```ts cordis-catalog
+/**
+ * Read every account a Models page may show, redacted.
+ * @returns one view per installed provider's default account, opened account, or running attempt.
+ * @throws RemoteError when the account service is absent from this composition.
+ */
+@Remote async list(): Promise<ModelAccountView[]>
+
+/**
+ * Begin signing into an account, or join the attempt already running for it.
+ * @param request - provider, optional existing account, and optional method.
+ * @returns the attempt's current view; later phases arrive through `watchAttempt`.
+ * @throws RemoteError when the request is invalid, the service is absent, or the login cannot start.
+ */
+@Remote async startLogin(request: ModelAccountStartLoginRequest): Promise<ModelAccountAttemptView>
+
+/**
+ * Answer the prompt currently blocking a login attempt.
+ * @param attemptId - attempt identity from `startLogin` or `list`.
+ * @param promptId - the prompt identity the answer applies to.
+ * @param answer - the typed text or chosen option id.
+ * @throws RemoteError when the request is invalid, the service is absent, or the prompt is stale.
+ */
+@Remote async answerPrompt(attemptId: string, promptId: string, answer: string): Promise<void>
+
+/**
+ * Withdraw a login attempt; a finished attempt is a no-op.
+ * @param attemptId - attempt identity.
+ * @throws RemoteError when the request is invalid, the service is absent, or the attempt is unknown.
+ */
+@Remote async cancelLogin(attemptId: string): Promise<void>
+
+/**
+ * Remove one selected account's stored credential, keeping the identity
+ * tombstone that binds the reference to its vendor account; bound routes keep
+ * their binding and then fail closed until the account signs in again.
+ * @param accountRef - account to sign out locally.
+ * @throws RemoteError when the request is invalid, the service is absent, or a login for it is running.
+ */
+@Remote async logout(accountRef: string): Promise<void>
+
+/**
+ * Follow one login attempt until it settles.
+ * @param attemptId - attempt identity.
+ * @param signal - stream lifetime; ending it never cancels the login.
+ * @returns every phase change, ending with the terminal view.
+ * @throws RemoteError when the attempt is unknown or the service is absent.
+ */
+@Remote({ mode: 'stream' }) async * watchAttempt(attemptId: string, signal: AbortSignal): AsyncIterable<ModelAccountAttemptView>
+
+/**
+ * Follow the account list; the first yield is the complete current state.
+ * @param signal - stream lifetime.
+ * @returns complete account views whenever anything they report changes.
+ * @throws RemoteError when the account service is absent from this composition.
+ */
+@Remote({ mode: 'stream' }) async * watch(signal: AbortSignal): AsyncIterable<ModelAccountView[]>
+```
+
+Source: [`packages/api/settings-controller/src/model-accounts.ts`](../../packages/api/settings-controller/src/model-accounts.ts)
 
 <a id="llm-events"></a>
 

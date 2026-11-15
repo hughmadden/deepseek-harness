@@ -93,7 +93,7 @@ describe('request-level dynamic profiles', () => {
     expect(ctx.llm.listProviders()).toEqual([{ id: 'openrouter', name: 'openrouter' }])
     expect(ctx.llm.listConfigurableProviders()).toContainEqual({
       provider: 'openrouter', displayName: 'openrouter', settingsNs: 'llm-pi-ai',
-      settingsPath: ['providers', 'openrouter'], declared: false,
+      settingsPath: ['providers', 'openrouter'], declared: false, catalogProvider: 'openrouter',
       defaultBaseURL: 'https://openrouter.ai/api/v1', nativeAuth: { env: ['OPENROUTER_API_KEY'], oauth: true },
       error: failure,
     })
@@ -166,6 +166,7 @@ describe('request-level dynamic profiles', () => {
       settingsNs: 'llm-pi-ai',
       settingsPath: ['providers', 'openai'],
       declared: false,
+      catalogProvider: 'openai',
       defaultBaseURL: 'https://api.openai.com/v1',
       nativeAuth: { env: ['OPENAI_API_KEY'], oauth: true },
     })

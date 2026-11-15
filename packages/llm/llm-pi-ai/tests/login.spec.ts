@@ -19,11 +19,21 @@ vi.mock('../src/models.ts', async importOriginal => ({
   createModels: () => ({ setProvider: () => {}, login }),
 }))
 
-const { credentialStoreFrom, authContextFrom, recordKeyFor } = await import('../src/auth.ts')
+const { authContextFrom, credentialStoreFrom, recordKeyFor } = await import('../src/auth.ts')
 const { catalogProvider } = await import('../src/catalog.ts')
-const { registerPiAiFlows } = await import('../src/login.ts')
+const { registerDefaultAccountFlows } = await import('../src/login.ts')
 
 const CODEX = recordKeyFor('openai-codex')
+
+/** The credential one successful login produces; `accountId` is its stable identity. */
+function grantedCredential(): Credential {
+  return { type: 'oauth', access: 'at', refresh: 'rt', expires: 1, accountId: 'vendor-account-a' }
+}
+
+/** A credential for another vendor account of the same provider. */
+function differentCredential(): Credential {
+  return { type: 'oauth', access: 'bt', refresh: 'rt2', expires: 1, accountId: 'vendor-account-b' }
+}
 const dirs: string[] = []
 
 /** A context with the record store, the seam, and every pi-ai login flow. */
@@ -33,7 +43,7 @@ async function harness(): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
   await ctx.plugin(AuthorizationService)
-  registerPiAiFlows(ctx, { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) })
+  registerDefaultAccountFlows(ctx, { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) })
   return ctx
 }
 
@@ -62,11 +72,11 @@ async function attempt(
   request: { key?: CredentialKey; method?: string } = {},
 ): Promise<ReturnType<typeof surface>> {
   const ui = surface()
-  login.mockImplementation(async (providerId: string, _type: AuthType, interaction: AuthInteraction) => {
+  login.mockImplementation(async (_providerId: string, _type: AuthType, interaction: AuthInteraction) => {
     await converse(interaction)
-    const granted: Credential = { type: 'oauth', access: 'at', refresh: 'rt', expires: 1 }
-    await credentialStoreFrom(ctx).modify(providerId, () => Promise.resolve(granted))
-    return granted
+    // pi-ai persists into the staging collection the flow handed it; the flow
+    // commits the returned credential itself, so the test writes nothing.
+    return grantedCredential()
   })
   await expect(ctx.authorization.begin({
     key: request.key ?? CODEX,
@@ -114,15 +124,59 @@ describe('pi-ai login flows', () => {
     expect(login).toHaveBeenLastCalledWith('anthropic', 'api_key', expect.anything())
   })
 
-  it('commits what the login produced, where the adapter reads it back', async () => {
+  it('commits what the login produced inside the account envelope', async () => {
     const ctx = await harness()
 
     await attempt(ctx, () => Promise.resolve())
 
-    await expect(ctx.credentials.readRecord(CODEX)).resolves.toEqual({
+    await expect(ctx.credentials.readRecord(CODEX)).resolves.toMatchObject({
       kind: 'grant',
-      payload: { type: 'oauth', access: 'at', refresh: 'rt', expires: 1 },
+      payload: {
+        dshAccountGrant: 1,
+        generation: 1,
+        credential: grantedCredential(),
+      },
     })
+    await expect(credentialStoreFrom(ctx).read('openai-codex')).resolves.toEqual(grantedCredential())
+  })
+
+  it('re-authenticates the bound vendor account and advances its generation', async () => {
+    const ctx = await harness()
+    await attempt(ctx, () => Promise.resolve())
+
+    await attempt(ctx, () => Promise.resolve())
+
+    const record = await ctx.credentials.readRecord(CODEX)
+    expect(record).toMatchObject({ kind: 'grant', payload: { generation: 2 } })
+  })
+
+  it('refuses a re-authentication that landed on a different vendor account', async () => {
+    const ctx = await harness()
+    await attempt(ctx, () => Promise.resolve())
+    const before = await ctx.credentials.readRecord(CODEX)
+
+    login.mockImplementation(async () => differentCredential())
+    const ui = surface()
+    await expect(ctx.authorization.begin({ key: CODEX, interaction: ui })).rejects
+      .toThrow(/different account than the one bound/)
+
+    await expect(ctx.credentials.readRecord(CODEX)).resolves.toEqual(before)
+  })
+
+  it('refuses a login staged before a logout of the same account', async () => {
+    const ctx = await harness()
+    await attempt(ctx, () => Promise.resolve())
+
+    // The login begins (capturing generation 1), the account is signed out
+    // while it runs, and the commit must refuse rather than resurrect the grant.
+    login.mockImplementation(async () => {
+      await ctx.credentials.modifyRecord(CODEX, async current => current)
+      const { recordForLogout } = await import('../src/auth.ts')
+      await ctx.credentials.modifyRecord(CODEX, async current => recordForLogout(current, 'openai-codex'))
+      return grantedCredential()
+    })
+    await expect(ctx.authorization.begin({ key: CODEX, interaction: surface() })).rejects
+      .toThrow(/signed out or signed in again/)
   })
 
   it('restates every pi-ai login event in the neutral vocabulary', async () => {

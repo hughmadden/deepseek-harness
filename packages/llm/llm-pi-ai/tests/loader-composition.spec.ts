@@ -290,3 +290,61 @@ describe('llm-pi-ai real dormant composition', () => {
     })
   })
 })
+
+describe('llm-pi-ai real account composition', () => {
+  it('mounts the account surface and its default-account flow from a loaded profile', async () => {
+    const { ctx, settingsPath } = await loadComposition()
+
+    // The account service exists because the composition loads the reviewable
+    // seams it injects; no test hand-builds the Host context.
+    expect(ctx.get('modelAccounts')).toBeDefined()
+    // One authorization flow per installed provider default account, with the
+    // methods pi-ai itself ships (Codex is OAuth-only).
+    expect(ctx.authorization.describe(LlmPiAi.recordKeyFor('openai-codex'))?.methods.map(entry => entry.id))
+      .toEqual(['oauth'])
+    // The directory carries the canonical provider and the verified-identity
+    // account capability; other providers keep their default sign-in only.
+    const directory = ctx.llm.listConfigurableProviders()
+    expect(directory.find(entry => entry.provider === 'openai-codex')).toMatchObject({
+      catalogProvider: 'openai-codex',
+      accountCapable: true,
+      declared: false,
+    })
+    expect(directory.find(entry => entry.provider === 'anthropic')?.accountCapable).toBeUndefined()
+    // The redacted list reports the signed-out default account and nothing
+    // credential-shaped.
+    const accounts = await ctx.modelAccounts.list()
+    expect(accounts.find(account => String(account.accountRef) === 'openai-codex')).toMatchObject({
+      catalogProvider: 'openai-codex',
+      status: 'missing',
+      routeId: 'openai-codex',
+    })
+    expect(JSON.stringify(accounts)).not.toContain('refresh')
+
+    // A real settings write adds the account-bound route; the account view then
+    // reports it as a bound route without any in-process test wiring.
+    await writeFile(settingsPath, [
+      '- id: llm-pi-ai',
+      '  config:',
+      '    providers:',
+      '      openai-codex:',
+      '        account: openai-codex',
+      '        catalogProvider: openai-codex',
+      '        displayName: ChatGPT (Codex)',
+      '',
+    ].join('\n'))
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai-codex'])
+    }, { timeout: 5000 })
+    await vi.waitFor(async () => {
+      const bound = (await ctx.modelAccounts.list())
+        .find(account => String(account.accountRef) === 'openai-codex')
+      expect(bound?.boundRoutes).toEqual(['openai-codex'])
+    }, { timeout: 5000 })
+
+    // The explicitly bound route is fail-closed: with no stored credential it
+    // refuses the request instead of falling back to pi-ai's ambient auth.
+    const refused = await assemble(ctx, { provider: 'openai-codex', model: 'gpt-5.5', messages: [] })
+    expect(refused.finish).toMatchObject({ kind: 'error', failure: { code: 'ACCOUNT_SIGNED_OUT' } })
+  })
+})

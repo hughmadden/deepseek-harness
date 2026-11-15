@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-alpha.2/native-codex-account-binding/guide.md
+/:
+  en: 4927ff5ecffc110e
+  zh: 2dd533c258d940af
+/managed-codex-accounts-retain-their-identity-after-sign-out:
+  en: aabf7915d6ba0b66
+  zh: fa9847c95a3880e5
+/managed-codex-accounts-retain-their-identity-after-sign-out/change:
+  en: 238c426c0eabcbfd
+  zh: 2590585d96ffafa8
+/managed-codex-accounts-retain-their-identity-after-sign-out/migration:
+  en: bfc3e916a8126cf8
+  zh: 34704f832de2e323

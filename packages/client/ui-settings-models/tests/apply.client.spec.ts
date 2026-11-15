@@ -50,6 +50,7 @@ async function bench(mock = RemoteMock.create().load(remoteDefaultResponses), se
       ...services,
     },
     settings: mock.remote.settings,
+    modelAccounts: {},
     session: { initializeDefaultModel: vi.fn(async () => ({ ok: true, value: undefined })) },
   })
   await ctx.plugin({ inject: [...settingsInject], apply: settingsApply }).await()
@@ -111,8 +112,8 @@ describe('ui-settings-models apply', () => {
 
   it('declares the services it uses', () => {
     expect(inject).toEqual([
-      'slots', 'locale', 'remote', 'remote.credentials', 'remote.llm', 'remote.settings', 'remote.session',
-      'configForms', 'settingsSchema',
+      'slots', 'locale', 'remote', 'remote.credentials', 'remote.llm', 'remote.modelAccounts', 'remote.settings',
+      'remote.session', 'configForms', 'settingsSchema',
     ])
   })
 

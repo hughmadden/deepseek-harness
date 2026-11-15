@@ -64,14 +64,16 @@ import { assertUsableApiKey, LlmError, resolveImageAttachmentAccess } from '@dee
 import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
+import { ModelAccounts } from './accounts.ts'
 import { PiAiAdapter } from './adapter.ts'
-import { authContextFrom, credentialStoreFrom } from './auth.ts'
+import { authContextFrom, credentialStoreFrom, grantStateOf, recordKeyFor } from './auth.ts'
 import { catalogProvider, catalogProviderIds } from './catalog.ts'
 import { assertServiceable, Config, resolveProfiles } from './config.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { discoverModels } from './discovery.ts'
 import type { StoredModelDiscoveryProfile } from './discovery.ts'
-import { registerPiAiFlows } from './login.ts'
+import { hasVerifiableAccountIdentity } from './account-identity.ts'
+import { accountLoginMethods } from './login.ts'
 import { providerDefaultsOf } from './provider-data.ts'
 
 export { PiAiAdapter } from './adapter.ts'
@@ -89,6 +91,28 @@ export type {
   ResolvedPiAiProviderProfile,
 } from './config.ts'
 export { recordKeyFor } from './auth.ts'
+export { ModelAccounts, ModelAccountError } from './accounts.ts'
+export { accountRef, attemptId, promptId } from './account-ids.ts'
+export type { AccountRef, AttemptId, PromptId } from './account-ids.ts'
+export type { ModelAccountErrorCode, ModelAccountsOptions } from './accounts.ts'
+export type {
+  ModelAccountAttemptPhase,
+  ModelAccountAttemptView,
+  ModelAccountNotice,
+  ModelAccountPrompt,
+  ModelAccountPromptOption,
+  ModelAccountStartLoginRequest,
+  ModelAccountStatus,
+  ModelAccountView,
+} from './accounts-types.ts'
+export {
+  accountRefOfRoute,
+  aliasVariantOfRoute,
+  catalogProviderOfAccount,
+  generatedAccountRef,
+  isAccountRef,
+  routeIdForAccount,
+} from './account-identity.ts'
 export { supportedProtocols } from './provider.ts'
 
 export const name = 'llm-pi-ai'
@@ -130,23 +154,33 @@ function directoryEntries(
   settingsNs: string,
 ): LlmConfigurableProvider[] {
   const entries = new Map<string, LlmConfigurableProvider>()
-  const declare = (provider: string, displayName: string, error?: string): void => {
-    const installed = catalogProvider(provider)
+  const declare = (provider: string, displayName: string, catalogProviderId: string | undefined, error?: string): void => {
+    const installed = catalogProviderId === undefined ? undefined : catalogProvider(catalogProviderId)
     entries.set(provider, {
       provider,
       displayName,
       settingsNs,
       settingsPath: ['providers', provider],
       // Membership of the installed catalog, not of the settings document:
-      // narrowing a shipped provider's models stores a profile too, and that
-      // route is still one pi-ai knows.
+      // narrowing a shipped provider's models stores a profile too, and an
+      // alias route over account identity is still one pi-ai knows.
       declared: installed === undefined,
-      ...installed === undefined ? {} : providerDefaultsOf(installed),
+      ...installed === undefined ? {} : {
+        ...providerDefaultsOf(installed),
+        // The canonical provider this route's catalog comes from; equality
+        // with the route key marks the provider's own row.
+        catalogProvider: installed.id,
+        // A source of additional accounts only when it ships a login this
+        // adapter can run AND the grant exposes a verifiable account identity
+        // to bind the reference to.
+        ...accountLoginMethods(installed.id).length === 0
+          || !hasVerifiableAccountIdentity(installed.id) ? {} : { accountCapable: true },
+      },
       ...error === undefined ? {} : { error },
     })
   }
-  for (const provider of catalogProviderIds()) declare(provider, provider)
-  for (const [provider, profile] of profiles) declare(provider, profile.displayName, profile.catalogError)
+  for (const provider of catalogProviderIds()) declare(provider, provider, provider)
+  for (const [provider, profile] of profiles) declare(provider, profile.displayName, profile.catalogProvider, profile.catalogError)
   return [...entries.values()]
 }
 
@@ -171,6 +205,9 @@ export function apply(ctx: Context, config: Config): void {
     const next = resolveProfiles(structuredClone(raw) as import('./config.ts').Options['providers'], 'deferred')
     lastRaw = raw
     memoized = next
+    // Route bindings are part of what the account surface reports, so a
+    // configuration change is an account-list change.
+    ctx.get('modelAccounts')?.invalidate()
     return next
   }
   profiles()
@@ -195,7 +232,26 @@ export function apply(ctx: Context, config: Config): void {
     // handing pi-ai `undefined` would let it pick up an unrelated ambient key
     // (OPENAI_API_KEY and friends), billing another tenant for a request the
     // deployment meant to authenticate differently.
-    if (ref === undefined) return undefined
+    if (ref === undefined) {
+      // An explicit account binding has no ambient fallback: without a stored
+      // credential pi-ai would otherwise resolve the provider's own
+      // environment (`ANTHROPIC_API_KEY` and friends), which is exactly the
+      // silent account switch this binding exists to prevent.
+      if (profile.boundAccount && profile.account !== undefined) {
+        const credentials = ctx.get('credentials')
+        const state = credentials === undefined
+          ? undefined
+          : grantStateOf(await credentials.readRecord(recordKeyFor(profile.account)))
+        if (state?.credential === undefined) {
+          throw new LlmError(
+            `llm-pi-ai: account "${profile.account}" of provider route "${provider}" is signed out; sign it in`
+            + ' from the Models page (an account-bound route never falls back to ambient provider credentials)',
+            'ACCOUNT_SIGNED_OUT',
+          )
+        }
+      }
+      return undefined
+    }
     const credentials = ctx.get('credentials')
     const hit = credentials !== undefined
       ? (await credentials.resolve(ref))?.value
@@ -213,7 +269,24 @@ export function apply(ctx: Context, config: Config): void {
   // One store and one ambient context for the whole plugin instance: both read
   // through `ctx` per call, so they stay correct across the collection rebuilds
   // a configuration change causes, and a sign-in survives one.
-  const auth = { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) }
+  // Route ids address records through the account their route id derives, so
+  // every alias over one account shares that account's record and refresh lock.
+  // Resolution is against the current profile set: a route removed while a
+  // request is in flight fails closed at the store instead of falling through
+  // to the record key of a route that no longer exists, and a bound route's
+  // missing grant is a failure there (not "nothing stored") so pi-ai cannot
+  // consult ambient provider credentials.
+  const auth = {
+    credentials: credentialStoreFrom(ctx, (providerId) => {
+      const profile = profiles().get(providerId)
+      if (profile === undefined) return undefined
+      return {
+        account: profile.account ?? providerId,
+        required: profile.boundAccount,
+      }
+    }),
+    authContext: authContextFrom(ctx),
+  }
   const adapter = new PiAiAdapter({
     profiles,
     resolveApiKey,
@@ -235,11 +308,14 @@ export function apply(ctx: Context, config: Config): void {
     },
   })
   // Independent of the route set: signing in is what makes a route worth
-  // adding, so the flows are offered before any profile names their provider.
-  // Scoped to the authorization seam rather than injected outright, because a
-  // composition without it (headless, ACP) simply has no surface to sign in
-  // from, while everything else this plugin does still works.
-  ctx.inject(['authorization'], (authorized) => { registerPiAiFlows(authorized, auth) })
+  // adding, so the accounts and their flows are offered before any profile
+  // names them. Scoped to the authorization and credential seams rather than
+  // injected outright, because a composition without them (headless, ACP)
+  // simply has no surface to sign in from, while everything else this plugin
+  // does still works.
+  ctx.inject(['authorization', 'credentials'], (accounted) => {
+    accounted.plugin(ModelAccounts, { auth, profiles })
+  })
   // The full installed catalog is configurable from the moment the plugin
   // mounts — dormant or not — so configuration surfaces can offer every
   // pi-ai provider before any route exists. Hand-declared routes join it as

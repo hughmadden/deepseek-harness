@@ -9,8 +9,8 @@
   en: 0db6fa836e1ff511
   zh: 0e2968763e1fb7a5
 /deepseek-ai-dsh-client-ui-settings-models/summary:
-  en: 51252c1e9fa6da0a
-  zh: 227b54d7898417fa
+  en: 7175909f17d6d619
+  zh: cffc77402ad4bb78
 /deepseek-ai-dsh-client-ui-settings-models/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -20,6 +20,9 @@
 /deepseek-ai-dsh-client-ui-settings-models/use-this-package/api-keys:
   en: f4817eb2e3537ed9
   zh: e589c193fa85473f
+/deepseek-ai-dsh-client-ui-settings-models/use-this-package/chatgpt-accounts:
+  en: ab1e8f82c5b7d6b6
+  zh: 102ae37b1ccb2b5d
 /deepseek-ai-dsh-client-ui-settings-models/use-this-package/editing-a-provider:
   en: a4ac56de00a7e59b
   zh: 9b3f914dc43393c7
@@ -41,6 +44,9 @@
 /deepseek-ai-dsh-client-ui-settings-models/understand-the-implementation/concurrency-and-credentials:
   en: 6e04c00818f014cd
   zh: 2d57f8d8944e67ed
+/deepseek-ai-dsh-client-ui-settings-models/understand-the-implementation/accounts:
+  en: c4beca7998790e8b
+  zh: c3ac8b03cfd13c57
 /deepseek-ai-dsh-client-ui-settings-models/understand-the-implementation/onboarding-coordinator:
   en: dc515a31212e477a
   zh: 770ba77cd9a69f73
@@ -54,8 +60,8 @@
   en: ca75c51c89c2c9b0
   zh: 9779c98fff4c949a
 /deepseek-ai-dsh-client-ui-settings-models/known-limitations-and-deferred-work:
-  en: cc69c9934bf22302
-  zh: 4ea896f4b54aa203
+  en: 81eea7f3d487153d
+  zh: 11a5609a7898f4b0
 /deepseek-ai-dsh-client-ui-settings-models/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

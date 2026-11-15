@@ -2861,6 +2861,61 @@
       "doc": "docs/subsystems/forge.md",
       "symbol": "ForgeLocalChanges",
       "source": "packages/experimental/client-ui-forge/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "AccountRef",
+      "source": "packages/llm/llm-pi-ai/src/account-ids.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "AttemptId",
+      "source": "packages/llm/llm-pi-ai/src/account-ids.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "PromptId",
+      "source": "packages/llm/llm-pi-ai/src/account-ids.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "ModelAccountStatus",
+      "source": "packages/llm/llm-pi-ai/src/accounts-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "ModelAccountNotice",
+      "source": "packages/llm/llm-pi-ai/src/accounts-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "ModelAccountPromptOption",
+      "source": "packages/llm/llm-pi-ai/src/accounts-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "ModelAccountPrompt",
+      "source": "packages/llm/llm-pi-ai/src/accounts-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "ModelAccountAttemptPhase",
+      "source": "packages/llm/llm-pi-ai/src/accounts-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "ModelAccountView",
+      "source": "packages/llm/llm-pi-ai/src/accounts-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "ModelAccountAttemptView",
+      "source": "packages/llm/llm-pi-ai/src/accounts-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "ModelAccountStartLoginRequest",
+      "source": "packages/llm/llm-pi-ai/src/accounts-types.ts"
     }
   ]
 }

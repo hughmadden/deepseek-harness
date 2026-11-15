@@ -375,6 +375,21 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Projects the credential-reference seam onto the generated Remote namespace: batch fan-out, view projection, and refusal mapping live here, not on the seam Definition.',
   },
   {
+    key: 'modelAccounts',
+    pkg: 'llm-pi-ai',
+    title: 'Native provider account manager',
+    mode: 'service',
+    consumers: ['api-settings-controller'],
+    note: 'Owns account-bound native sign-in, credential identity and generation checks, local sign-out, and redacted account views.',
+  },
+  {
+    key: 'modelAccountsController',
+    pkg: 'api-settings-controller',
+    title: 'Host model-account Remote controller',
+    mode: 'core',
+    note: 'Validates account operations and exposes owner-only redacted account views and sign-in progress through the modelAccounts Remote namespace.',
+  },
+  {
     key: 'settingsController',
     pkg: 'api-settings-controller',
     title: 'Host settings-surface Remote controller',

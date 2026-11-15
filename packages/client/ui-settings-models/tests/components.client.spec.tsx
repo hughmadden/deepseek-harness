@@ -27,6 +27,9 @@ import type { ModelsOperations } from '../src/client/operations.ts'
 import type { ProviderRow } from '../src/client/store.ts'
 import { en } from '../src/client/locales.ts'
 import { settingsSchema } from './settings-schema.client.ts'
+import { ModelAccountsController } from '../src/client/model-accounts.ts'
+import type { ModelAccountsActions } from '../src/client/model-accounts.ts'
+import { accountHarness, accountView } from './model-account-fixtures.client.ts'
 
 afterEach(cleanup)
 
@@ -335,6 +338,72 @@ async function mountFace(scripted: ReturnType<typeof scriptedFace>) {
 async function mountSection(overrides: Parameters<typeof scriptedFace>[0] = {}) {
   return mountFace(scriptedFace(overrides))
 }
+
+/** The directory and namespace of one configured native account route. */
+function accountScriptedFace(profile: { [key: string]: JsonValue } | undefined): ReturnType<typeof scriptedFace> {
+  const scripted = scriptedFace()
+  const base = wireNamespaces().find(view => view.ns === 'llm-pi-ai')!
+  const providers = { ...(base.value as { providers: object }).providers }
+  if (profile !== undefined) (providers as Record<string, JsonValue>)['openai-codex'] = profile
+  const namespace = { ...base, value: { providers }, user: { providers }, revision: base.revision + 1 }
+  scripted.face.settings.describe.mockImplementation(() => Promise.resolve(remoteOk({
+    writable: true, hasDocument: false, namespaces: [namespace, ...wireNamespaces().filter(view => view.ns !== 'llm-pi-ai')],
+  })))
+  const directory = [
+    { provider: 'deepseek-official', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [], active: true },
+    { provider: 'openai', displayName: 'openai', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'openai'], active: true, nativeAuth: { env: ['OPENAI_API_KEY'], oauth: false } },
+    {
+      provider: 'openai-codex', displayName: 'OpenAI Codex', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'openai-codex'],
+      active: true, accountCapable: true, nativeAuth: { env: [], oauth: true },
+    },
+  ]
+  scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk(directory as never))
+  scripted.face.llm.listProviders.mockResolvedValue(remoteOk([
+    { id: 'deepseek-official', name: 'DeepSeek' }, { id: 'openai', name: 'openai' }, { id: 'openai-codex', name: 'OpenAI Codex' },
+  ]))
+  return scripted
+}
+
+function accountActionsOf(controller: ModelAccountsController): ModelAccountsActions {
+  return {
+    ensure: () => { controller.ensure() },
+    startLogin: (request, handlers) => controller.startLogin(request, handlers),
+    answerPrompt: answer => controller.answerPrompt(answer),
+    cancelLogin: () => controller.cancelLogin(),
+    dismissAttempt: () => { controller.dismissAttempt() },
+    retry: () => controller.retry(),
+    retryFinish: () => controller.retryFinish(),
+    logout: accountRef => controller.logout(accountRef),
+    refresh: () => controller.refresh(),
+  }
+}
+
+/** Mount the section with one account surface beside the Models join. */
+async function mountAccountSection(
+  profile: { [key: string]: JsonValue } | undefined,
+  accounts: Parameters<typeof accountView>[0][],
+) {
+  const scripted = accountScriptedFace(profile)
+  const ctx = ctxWith(scripted.face)
+  const controller = new ModelsSettingsStore(ctx, settingsSchema, new SettingsDescribeMirror(ctx))
+  await controller.load()
+  const harness = accountHarness(accounts.map(overrides => accountView(overrides)))
+  const accountsController = new ModelAccountsController(harness.operations)
+  await accountsController.load()
+  const injected: ModelsSectionProps = {
+    controller,
+    modelAccounts: accountActionsOf(accountsController),
+    useModelAccounts: bindSnapshotSelector(accountsController.store),
+    useSnapshot: bindSnapshotSelector(controller.store),
+    operations: operationsWith(scripted.face),
+    schema: settingsSchema,
+    t,
+    renderSlot: () => null,
+  }
+  render(<ModelsSection {...injected} />)
+  return { ...scripted, controller, accountsController, harness }
+}
+
 
 /**
  * Mount for a user who cannot reach any provider yet: no credential is stored
@@ -2436,4 +2505,82 @@ it.each([es, fr, de, ru, pt])('keeps capacity examples in translated validation 
       expect(parseCapacity(token!)).toBeGreaterThan(0)
     }
   }
+})
+
+describe('native account routes', () => {
+  it('shows the bound account on its route and keeps the route card API-key flows intact', async () => {
+    const { harness } = await mountAccountSection(
+      { account: 'openai-codex', catalogProvider: 'openai-codex', displayName: 'j***@example.com' },
+      [{ accountRef: 'openai-codex', routeId: 'openai-codex', boundRoutes: ['openai-codex'], status: 'authorized' }],
+    )
+    // The masked label appears once in the account block and once on its route row.
+    await waitFor(() => { expect(screen.getAllByText('j***@example.com').length).toBeGreaterThanOrEqual(2) })
+    expect(screen.getAllByText(en.accountStatusAuthorized).length).toBeGreaterThan(0)
+    // The account action belongs to the account list, never a route-level selector.
+    fireEvent.click(screen.getAllByRole('button', { name: en.accountReauthenticate })[0]!)
+    await waitFor(() => {
+      expect(harness.operations.startLogin).toHaveBeenCalledWith({ catalogProvider: 'openai-codex', accountRef: 'openai-codex' })
+    })
+    // The account-bound catalog route shows its binding and keeps the existing
+    // keyless native-authentication posture; the account panel supplies auth.
+    fireEvent.click(screen.getByRole('button', { name: /Edit OpenAI Codex/ }))
+    await screen.findByText(en.routeAccountBinding.replace('{account}', 'j***@example.com'))
+    expect(screen.queryByLabelText(en.keyInput)).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+
+  it('leaves an ordinary API-key route free of an unrelated signed-out default account', async () => {
+    await mountAccountSection(
+      { account: 'openai-codex', catalogProvider: 'openai-codex', displayName: 'j***@example.com' },
+      [
+        { accountRef: 'openai', routeId: 'openai', catalogProvider: 'openai', displayLabel: 'o***@example.com', status: 'missing', boundRoutes: ['openai'] },
+        { accountRef: 'openai-codex', routeId: 'openai-codex', boundRoutes: ['openai-codex'], status: 'authorized' },
+      ],
+    )
+    const openaiRow = (await screen.findByText('openai')).closest('li')
+    expect(openaiRow).not.toBeNull()
+    expect(openaiRow?.textContent).not.toContain('o***@example.com')
+    expect(openaiRow?.textContent).not.toContain(en.accountSignIn)
+    // The account-capable provider still shows its own account entry.
+    await waitFor(() => { expect(screen.getAllByText('j***@example.com').length).toBeGreaterThanOrEqual(2) })
+  })
+
+  it('never rewrites the account binding from the route editor', async () => {
+    const { mutate } = await mountAccountSection(
+      { account: 'openai-codex', catalogProvider: 'openai-codex', displayName: 'j***@example.com', baseURL: 'https://old.example' },
+      [{ accountRef: 'openai-codex', routeId: 'openai-codex', boundRoutes: ['openai-codex'], status: 'authorized' }],
+    )
+    fireEvent.click(await screen.findByRole('button', { name: /Edit OpenAI Codex/ }))
+    const url = await screen.findByLabelText<HTMLInputElement>(en.baseUrl)
+    fireEvent.change(url, { target: { value: 'https://new.example' } })
+    fireEvent.click(screen.getByRole('button', { name: en.apply }))
+    await waitFor(() => { expect(mutate).toHaveBeenCalledTimes(1) })
+    const ops = mutate.mock.calls[0]?.[1] as { op: string; path: string[] }[]
+    expect(ops).toEqual([{ op: 'set', path: ['providers', 'openai-codex', 'baseURL'], value: 'https://new.example' }])
+    expect(ops.some(op => op.path.includes('account') || op.path.includes('catalogProvider'))).toBe(false)
+  })
+
+  it('creates the deterministic route for a newly signed-in account that has none', async () => {
+    const { mutate, accountsController } = await mountAccountSection(undefined, [
+      { accountRef: 'openai-codex-1a2b3c4d', routeId: 'openai-codex-1a2b3c4d', boundRoutes: [], displayLabel: 'w***@example.com' },
+    ])
+    // Make the route write observable as a success.
+    mutate.mockResolvedValue(remoteOk(wireNamespaces().find(view => view.ns === 'llm-pi-ai')!))
+    fireEvent.click(await screen.findByRole('button', { name: en.accountCreateRoute }))
+    await waitFor(() => { expect(mutate).toHaveBeenCalledTimes(1) })
+    expect(mutate).toHaveBeenCalledWith(
+      'llm-pi-ai',
+      [{
+        op: 'set',
+        path: ['providers', 'openai-codex-1a2b3c4d'],
+        value: {
+          account: 'openai-codex-1a2b3c4d',
+          catalogProvider: 'openai-codex',
+          displayName: 'w***@example.com',
+        },
+      }],
+      1,
+    )
+    void accountsController
+  })
 })

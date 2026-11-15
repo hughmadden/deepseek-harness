@@ -19,9 +19,11 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { CredentialsController } from './credentials.ts'
+import { ModelAccountsController } from './model-accounts.ts'
 import type { SettingsDocumentOpenValue } from './types.ts'
 
 export { CredentialsController } from './credentials.ts'
+export { ModelAccountsController } from './model-accounts.ts'
 export type * from './types.ts'
 
 const settingsNamespaceRequestSchema = z.object({ ns: z.string().min(1) })
@@ -86,6 +88,10 @@ export class SettingsController extends TypertRemoteService {
     super(ctx, 'settingsController', { namespace: 'settings' })
     this.openTextFile = internals.openTextFile ?? openNativeTextFile
     ctx.plugin(CredentialsController)
+    // Mounted unconditionally so every configuration surface has the namespace;
+    // calls answer `model-account/unavailable` when no account provider is
+    // loaded, which is the actionable diagnostic a page can show.
+    ctx.plugin(ModelAccountsController)
   }
 
   /**

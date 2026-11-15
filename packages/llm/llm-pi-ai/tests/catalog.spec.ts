@@ -1312,6 +1312,8 @@ describe('configurable-provider directory', () => {
       settingsNs: 'llm-pi-ai',
       settingsPath: ['providers', 'openai-codex'],
       declared: false,
+      catalogProvider: 'openai-codex',
+      accountCapable: true,
       defaultBaseURL: 'https://chatgpt.com/backend-api',
       nativeAuth: { env: [], oauth: true },
     })

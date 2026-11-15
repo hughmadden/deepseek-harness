@@ -50,6 +50,8 @@
       "@deepseek-ai/dsh-deepseek-account-platform": ["./packages/credentials/deepseek-account-platform/src/index.ts"],
       "@deepseek-ai/dsh-deepseek-account-platform/types": ["./packages/credentials/deepseek-account-platform/src/types.ts"],
       "@deepseek-ai/dsh-deepseek-account": ["./packages/credentials/deepseek-account/src/index.ts"],
+      "@deepseek-ai/dsh-llm-pi-ai/accounts-types": ["./packages/llm/llm-pi-ai/src/accounts-types.ts"],
+      "@deepseek-ai/dsh-llm-pi-ai/account-ids": ["./packages/llm/llm-pi-ai/src/account-ids.ts"],
       "@deepseek-ai/dsh-deepseek-account/types": ["./packages/credentials/deepseek-account/src/types.ts"],
       "@deepseek-ai/dsh-experimental-speech-to-text": ["./packages/experimental/speech-to-text/src/index.ts"],
       "@deepseek-ai/dsh-experimental-translator": ["./packages/experimental/translator/src/index.ts"],

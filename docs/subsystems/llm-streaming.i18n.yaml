@@ -44,6 +44,9 @@
 /llm-streaming/official-deepseek-request-extensions:
   en: 42bc50394b070e96
   zh: 007caa743ec3c790
+/llm-streaming/provider-accounts:
+  en: 18e509dde96037e6
+  zh: 45a5c3146238c338
 /llm-streaming/service-and-provider-contracts:
   en: 8dc79d4cc82824c2
   zh: 3ebabd3a117ad717

@@ -1,0 +1,13 @@
+- dialog "Sign in with ChatGPT":
+  - heading "Sign in with ChatGPT" [level=2]
+  - button "Close"
+  - paragraph: Follow the instructions to finish signing in.
+  - list:
+    - listitem:
+      - paragraph: Enter this code on the verification page to finish signing in.
+      - button "Open sign-in page"
+      - button "Copy sign-in link"
+      - text: Code
+      - code: CODE-1
+      - button "Copy code"
+  - button "Cancel"

@@ -23,8 +23,14 @@ import { resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
 import type { ResolvedRetryPolicy, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import {
+  accountRefOfRoute,
+  aliasVariantOfRoute,
+  catalogProviderOfAccount,
+} from './account-identity.ts'
+import {
   CACHE_CONTROL_FORMATS,
   CHAT_TEMPLATE_VARS,
+  catalogProviderIds,
   MAX_TOKENS_FIELDS,
   MODALITIES,
   PiAiCatalogError,
@@ -94,6 +100,25 @@ export interface PiAiProviderProfile {
   apiKeyEnv?: string
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
+  /**
+   * Installed catalog provider whose endpoint, protocol, authentication, and
+   * model catalog default this route. Omission means the route key names the
+   * installed provider itself, which is the legacy catalog route. An account
+   * alias names the provider its route id derives from. Declaring it is a
+   * guard: it must equal the provider derived from the route id, and a route
+   * id that derives no provider cannot inherit one, so a custom route keeps
+   * its hand-declared behavior and is never reclassified.
+   */
+  catalogProvider?: string
+  /**
+   * Credential account this route serves. Omission derives it from the route
+   * id: the route id is the account reference itself, or
+   * `<accountRef>--<variant>` for an additional profile over one account.
+   * Declaring it is a guard that must equal the derived account, which is what
+   * keeps a persisted route pin from ever being re-pointed at another account:
+   * binding a different account requires a different route id.
+   */
+  account?: string
   /**
    * Wire protocol every model on this route speaks. Omission keeps each
    * installed catalog model's own protocol, which is why a catalog route needs
@@ -189,6 +214,26 @@ export interface ResolvedPiAiProviderProfile
   provider: string
   /** Resolved display name for selectors and configuration surfaces. */
   displayName: string
+  /**
+   * Installed catalog provider supplying this route's defaults; absent for a
+   * route pi-ai does not ship. Resolved from the route id, never chosen
+   * independently of it.
+   */
+  catalogProvider?: string
+  /**
+   * Credential account this route serves, resolved from the route id; absent
+   * for a route pi-ai does not ship. Every route over an installed catalog
+   * provider has one: the legacy default account is the provider id itself.
+   */
+  account?: string
+  /**
+   * Whether this route is account-bound: a generated account or alias route,
+   * or one whose guards declare the binding. A bound route never falls back to
+   * ambient provider credentials or `apiKeyEnv`; a legacy catalog route named
+   * exactly by its installed provider keeps pi-ai's provider-native discovery,
+   * as it always has.
+   */
+  boundAccount: boolean
   /** Validated credential reference, when one is configured. */
   apiKeyEnv?: CredentialRef
   /** Positive finite provider-idle interval after defaulting. */
@@ -328,6 +373,8 @@ const modelOverride: z<PiAiModelOverride> = z.object(modelFields)
 const profile = z.object({
   apiKeyEnv: z.string().role('credential-ref'),
   displayName: z.string(),
+  catalogProvider: z.string(),
+  account: z.string(),
   api: z.union(supportedProtocols()),
   baseURL: z.string(),
   models: z.array(modelProfile),
@@ -354,6 +401,68 @@ const profile = z.object({
 export const Config = z.object({
   providers: z.dict(profile).default({}).volatile(),
 })
+
+/**
+ * The catalog provider and credential account a route id serves, resolved from
+ * the id and validated against the profile's guard fields.
+ *
+ * The route id is the durable half of the binding: a Session pins its provider
+ * route, so deriving the account from that id is what stops a configuration
+ * edit from silently moving a resumed child to another account. The two guard
+ * fields may restate the derivation and are refused when they disagree with
+ * it; they never choose it.
+ *
+ * A route id that derives no installed provider stays an ordinary custom route
+ * exactly as before, whether or not it looks like a provider id with a suffix.
+ * Inheriting a catalog provider, and therefore using an account, always needs
+ * the explicit guards — except for a legacy route named exactly by its
+ * installed provider, which has always been a catalog route and stays its own
+ * default account without any change.
+ * @param routeId - settings `providers` dict key.
+ * @param source - the raw profile.
+ * @returns the resolved identity facts; both absent for a custom route.
+ * @throws Error naming the route and the guard that disagrees with its id.
+ */
+function resolveRouteIdentity(
+  routeId: string,
+  source: PiAiProviderProfile,
+): { catalogProvider?: string; account?: string; accountBound?: boolean } {
+  const installed = catalogProviderIds()
+  const base = accountRefOfRoute(routeId)
+  const derived = base === undefined ? undefined : catalogProviderOfAccount(base, installed)
+  const optedIn = source.catalogProvider !== undefined || source.account !== undefined
+  const rename = 'route ids are the durable binding: an account-bound route is named "<accountRef>" or'
+    + ' "<accountRef>--<variant>", and a custom route keeps no catalogProvider/account fields'
+  if (optedIn) {
+    if (derived === undefined || base === undefined) {
+      throw new Error(
+        `llm-pi-ai: provider "${routeId}" sets catalogProvider or account, but its route id derives no`
+        + ` installed pi-ai provider; ${rename}`,
+      )
+    }
+    if (source.catalogProvider !== undefined && source.catalogProvider !== derived) {
+      throw new Error(
+        `llm-pi-ai: provider "${routeId}" sets catalogProvider "${source.catalogProvider}", but its route id`
+        + ` derives "${derived}"; ${rename}`,
+      )
+    }
+    if (source.account !== undefined && source.account !== base) {
+      throw new Error(
+        `llm-pi-ai: provider "${routeId}" sets account "${source.account}", but its route id derives "${base}";`
+        + ` ${rename}`,
+      )
+    }
+    return { catalogProvider: derived, account: base, accountBound: true }
+  }
+  // Legacy catalog route: named exactly by an installed provider, so it has
+  // always defaulted to that provider's catalog and is now also that
+  // provider's default account. No configuration changes to keep working, and
+  // it keeps the legacy ambient/apiKeyEnv behavior.
+  if (base === routeId && derived === routeId && aliasVariantOfRoute(routeId) === undefined) {
+    return { catalogProvider: derived, account: base }
+  }
+  return {}
+}
 
 /**
  * Reject new or changed provider profiles that cannot be served. Unchanged
@@ -461,12 +570,26 @@ export function resolveProfiles(
     // always shown route keys, and a catalog route must not silently rename
     // itself on every configuration surface just because it gained a profile.
     const displayName = source.displayName ?? provider
+    const identity = resolveRouteIdentity(provider, source)
+    // Every account-bound route authenticates only from its account's stored
+    // credential. That includes a route that derives its account through the
+    // guards rather than restating it, so the conflict is decided on the
+    // resolved binding — a derived account route with apiKeyEnv would otherwise
+    // silently use the key (and skip the signed-out guard) while ignoring the
+    // account record.
+    if (identity.accountBound === true && source.apiKeyEnv !== undefined) {
+      throw new Error(
+        `llm-pi-ai: provider "${provider}" is account-bound but sets apiKeyEnv; an account-bound route`
+        + ' authenticates only from its stored account, so remove one of them',
+      )
+    }
     let catalog: RouteCatalog | undefined
     let piProvider: Provider | undefined
     let catalogError: string | undefined
     try {
       catalog = resolveRouteModels({
         provider,
+        ...identity.catalogProvider === undefined ? {} : { catalogProvider: identity.catalogProvider },
         ...source.api === undefined ? {} : { api: source.api },
         ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
         ...source.models === undefined ? {} : { models: source.models },
@@ -479,6 +602,7 @@ export function resolveProfiles(
       catalogError = catalog.modelErrors.values().next().value
       piProvider = buildProvider({
         provider,
+        ...identity.catalogProvider === undefined ? {} : { catalogProvider: identity.catalogProvider },
         displayName,
         ...source.api === undefined ? {} : { api: source.api },
         ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
@@ -489,11 +613,17 @@ export function resolveProfiles(
       if (validation === 'strict' || !(error instanceof PiAiCatalogError)) throw error
       catalogError ??= error.message
     }
-    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, ...rest } = source
+    const {
+      apiKeyEnv, retryPolicy, models: _models, displayName: _displayName,
+      account: _account, catalogProvider: _catalogProvider, ...rest
+    } = source
     resolved.set(provider, {
       ...rest,
       provider,
       displayName,
+      ...identity.catalogProvider === undefined ? {} : { catalogProvider: identity.catalogProvider },
+      ...identity.account === undefined ? {} : { account: identity.account },
+      boundAccount: identity.accountBound === true,
       ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
       streamIdleTimeoutMs,
       maxRequestImageBytes,

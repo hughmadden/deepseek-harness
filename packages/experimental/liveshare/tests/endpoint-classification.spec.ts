@@ -5,12 +5,25 @@
  * runtime; these cases pin the diagnostics it reports when the derived action set drifts.
  */
 import { describe, expect, it } from 'vitest'
-import { VIEWER_ENDPOINT_CLASSES, assertSameViewerActions } from '../src/endpoint-classification.ts'
+import { VIEWER_ENDPOINT_CLASSES, assertSameViewerActions, readerPolicyEndpoints } from '../src/endpoint-classification.ts'
 
 /** The table's keys, used as the expected set in the runtime cases. */
 const CLASSIFIED = Object.keys(VIEWER_ENDPOINT_CLASSES)
 
 describe('viewer endpoint classification', () => {
+  it.each([
+    'modelAccounts/answerPrompt',
+    'modelAccounts/cancelLogin',
+    'modelAccounts/list',
+    'modelAccounts/logout',
+    'modelAccounts/startLogin',
+    'modelAccounts/watch',
+    'modelAccounts/watchAttempt',
+  ])('keeps %s unavailable to share viewers', (endpoint) => {
+    expect(VIEWER_ENDPOINT_CLASSES).toHaveProperty(endpoint, 'owner-only')
+    expect(readerPolicyEndpoints(VIEWER_ENDPOINT_CLASSES)).not.toContain(endpoint)
+  })
+
   it('reports the endpoint a classification is missing', () => {
     const incomplete = Object.fromEntries(
       Object.entries(VIEWER_ENDPOINT_CLASSES).filter(([endpoint]) => endpoint !== 'session/prompt'),

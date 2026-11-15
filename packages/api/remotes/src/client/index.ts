@@ -151,6 +151,13 @@ export type { CredentialInfo } from '@deepseek-ai/dsh-credentials/types'
 export type {
   SettingsDescribeValue, SettingsNamespaceView, SettingsPathOpView, SettingsSecretView,
 } from '@deepseek-ai/dsh-settings/types'
+// Redacted account and sign-in views for the modelAccounts namespace.
+export type {
+  AccountRef, AttemptId, PromptId,
+  ModelAccountAttemptPhase, ModelAccountAttemptView, ModelAccountNotice,
+  ModelAccountPrompt, ModelAccountPromptOption, ModelAccountStartLoginRequest,
+  ModelAccountStatus, ModelAccountView,
+} from '@deepseek-ai/dsh-api-settings-controller/types'
 // Provider registry and discovery vocabulary for the llm namespace.
 export type {
   LlmConfigurableProvider, LlmDiscoveredModel,

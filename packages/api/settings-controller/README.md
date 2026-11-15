@@ -31,6 +31,8 @@ Mount this package as a Loader entry in a profile that serves browser configurat
 
 `settings.openSettingsDocument()` prepares the provider-owned document and opens it with the native text editor; it accepts no browser-supplied filesystem target.
 
+`modelAccounts` is the redacted account surface of the mounted pi-ai adapter: `list` and `watch` report masked accounts, `startLogin`/`watchAttempt`/`answerPrompt`/`cancelLogin` drive one native login attempt, and `logout` removes a selected account's stored credential while keeping its identity tombstone. Account references, attempt ids, and prompt ids are branded wire identities parsed at this boundary; every refusal carries a fixed Host-authored code and message, never an upstream provider or credential-store message or cause, because those can quote the credential payload they failed on. No method returns a token, a grant payload, or a credential record. Calls answer `model-account/unavailable` when the composition loads no account service.
+
 -----
 
 <a id="configuration"></a>
@@ -57,6 +59,8 @@ No direct effect; reading or writing these configuration values does not alter m
 <a id="known-limitations-and-deferred-work"></a>
 
 - The batch bound is fixed at 64 references and is not a deployment-configurable field.
+- `modelAccounts` refusal messages are fixed copy rather than provider text: a provider's own failure text can carry credential material, so the page branches on the error code and shows the fixed message.
+- Account views are re-exported from the pi-ai adapter's browser-safe types; this package does not reinterpret them.
 
 <a id="dev-note"></a>
 ### Dev Note

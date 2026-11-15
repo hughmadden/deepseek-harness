@@ -11,6 +11,8 @@ import { DeepSeekOnboardingDialog } from '../src/client/DeepSeekOnboardingDialog
 import type { DeepSeekOnboardingDialogProps } from '../src/client/DeepSeekOnboardingDialog.tsx'
 import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
 import { ModelsSettingsStore } from '../src/client/store.ts'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { ModelAccountsActions, ModelAccountsState } from '../src/client/model-accounts.ts'
 import { createModelsOperations } from '../src/client/operations.ts'
 import { en } from '../src/client/locales.ts'
 import { settingsSchema } from './settings-schema.client.ts'
@@ -139,6 +141,21 @@ function harness(options: {
   const ctx = { remote: { ...face, session: { initializeDefaultModel: async () => ({ ok: true, value: undefined }) } } } as never
   const operations = createModelsOperations(ctx)
   const controller = new ModelsSettingsStore(ctx, settingsSchema, new SettingsDescribeMirror(ctx))
+  const accountStore = createSnapshotStore<ModelAccountsState>({
+    status: 'ready', error: null, accounts: [], attempt: undefined, starting: false, finishing: false,
+    answering: false, cancelling: false, failure: undefined, logoutBusy: undefined, logoutFailure: undefined,
+  })
+  const accounts: ModelAccountsActions = {
+    ensure: vi.fn(),
+    startLogin: async () => {},
+    answerPrompt: async () => {},
+    cancelLogin: async () => {},
+    dismissAttempt: () => {},
+    retry: async () => {},
+    retryFinish: async () => {},
+    logout: async () => undefined,
+    refresh: async () => {},
+  }
   const openSection = vi.fn()
   const complete = vi.fn()
   const unusedHook = (() => { throw new Error('unused standard hook') }) as never
@@ -154,7 +171,9 @@ function harness(options: {
     useWorkspaces: unusedHook,
     ...allowAllAccess,
     controller,
+    accounts,
     useModels: bindSnapshotSelector(controller.store),
+    useModelAccounts: bindSnapshotSelector(accountStore),
     operations,
     schema: settingsSchema,
     t: key => en[key],

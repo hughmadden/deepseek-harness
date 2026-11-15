@@ -107,6 +107,14 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'credentials/describe': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/set': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/unset': 'owner-only', // owner credentials; secrets never reach a reader
+  // Provider-account identities and authorization prompts are private to the owner.
+  'modelAccounts/answerPrompt': 'owner-only',
+  'modelAccounts/cancelLogin': 'owner-only',
+  'modelAccounts/list': 'owner-only',
+  'modelAccounts/logout': 'owner-only',
+  'modelAccounts/startLogin': 'owner-only',
+  'modelAccounts/watch': 'owner-only',
+  'modelAccounts/watchAttempt': 'owner-only',
   'settings/describe': 'owner-only', // owner settings
   'settings/mutate': 'owner-only', // owner settings
   'settings/openSettingsDocument': 'owner-only', // owner settings

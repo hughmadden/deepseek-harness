@@ -263,7 +263,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-api-settings-controller`
 
-- `source`: [`packages/api/settings-controller/src/index.ts:35`](../packages/api/settings-controller/src/index.ts)
+- `source`: [`packages/api/settings-controller/src/index.ts:37`](../packages/api/settings-controller/src/index.ts)
 
 ```ts config-catalog
 /** Host integrations replaceable by direct unit tests. */
@@ -1962,7 +1962,7 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:222`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:267`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -1981,6 +1981,25 @@ export interface PiAiProviderProfile {
   apiKeyEnv?: string
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
+  /**
+   * Installed catalog provider whose endpoint, protocol, authentication, and
+   * model catalog default this route. Omission means the route key names the
+   * installed provider itself, which is the legacy catalog route. An account
+   * alias names the provider its route id derives from. Declaring it is a
+   * guard: it must equal the provider derived from the route id, and a route
+   * id that derives no provider cannot inherit one, so a custom route keeps
+   * its hand-declared behavior and is never reclassified.
+   */
+  catalogProvider?: string
+  /**
+   * Credential account this route serves. Omission derives it from the route
+   * id: the route id is the account reference itself, or
+   * `<accountRef>--<variant>` for an additional profile over one account.
+   * Declaring it is a guard that must equal the derived account, which is what
+   * keeps a persisted route pin from ever being re-pointed at another account:
+   * binding a different account requires a different route id.
+   */
+  account?: string
   /**
    * Wire protocol every model on this route speaks. Omission keeps each
    * installed catalog model's own protocol, which is why a catalog route needs
@@ -2207,6 +2226,10 @@ export interface PiAiCompatProfile {
   allowEmptySignature?: boolean
   /** Whether the endpoint accepts Anthropic strict tool schemas; `anthropic-messages`. */
   supportsStrictTools?: boolean
+  /** Whether later system messages stay in history; `anthropic-messages`. */
+  supportsMidConvoSystemMessages?: boolean
+  /** Whether later system messages carry tool additions and removals; `anthropic-messages`. */
+  supportsMidConvoToolChanges?: boolean
 }
 
 /** One request modality a pi-ai model may accept. */

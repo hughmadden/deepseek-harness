@@ -74,7 +74,9 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `apiKeyEnv` | 无 | 按请求解析的凭据引用；省略时交由 pi-ai 环境发现 |
+| `apiKeyEnv` | 无 | 按请求解析的凭据引用；隐式路由省略时交由 pi-ai 环境发现 |
+| `catalogProvider` | 路由键 | 提供端点、协议、认证与目录的已安装提供方；作为校验字段，必须等于从路由标识推导出的提供方 |
+| `account` | 由路由标识推导 | 路由服务的凭据账户；作为校验字段，必须等于从路由标识推导出的账户 |
 | `displayName` | 提供方名 | 选择器界面显示的标签 |
 | `api` | 目录协议 | 协议格式；仅目录不提供的路由需要 |
 | `baseURL` | 目录端点 | 路由上所有模型的端点 |
@@ -92,7 +94,13 @@ kind: "package-reference"
 
 ### 登录提供方
 
-pi-ai 提供登录的提供方可以通过 harness 授权 seam 登录：流程提供 OAuth 或交互式密钥提示（密钥键入 pi-ai 自己的登录提示，而非设置表单），得到的凭据存储在 harness 凭据存储的 `llm-pi-ai/<provider id>` 记录中。存储的登录在其路由的 `apiKeyEnv` 覆盖之下完成认证，并在存储的跨进程锁下自行刷新；退出登录即删除存储记录。落在记录文法之外——小写连字符标识符——的手工声明路由键无法登录，因为对它的记录写入会以 `LlmError('UNSTORABLE_PROVIDER_ID')` 拒绝；这类路由改用 `apiKeyEnv` 或提供方 ambient 设置认证。
+pi-ai 提供登录的提供方可以通过 harness 授权 seam 登录：流程提供 OAuth 或交互式密钥提示（密钥键入 pi-ai 自己的登录提示，而非设置表单），得到的凭据存储在 harness 凭据存储的账户引用之下——`llm-pi-ai/<accountRef>`，其中已安装提供方的默认账户以提供方 ID 本身寻址。存储的登录为其路由完成认证，并在存储的跨进程锁下自行刷新。
+
+路由标识是持久的账户绑定。目录路由以已安装提供方 ID 精确命名，并服务该提供方的默认账户。附加账户命名为 `<provider>-<8 hex>`，同一账户上的别名是 `<accountRef>--<variant>`；从路由标识推导账户，正是防止配置编辑把持久化会话重新指向另一账户的机制。配置可以通过 `catalogProvider` 和 `account` 复述该推导，但与路由标识不一致的校验字段会让解析失败；推导不出已安装提供方的路由标识仍是普通手工声明路由。附加账户和账户管理仅为授权暴露稳定提供方账户身份的提供方（当前为 `openai-codex`）提供；其他提供方保持单一默认账户登录。
+
+受管理账户绝不会经 ambient 回退认证：命名 `account` 的 profile 不能同时命名 `apiKeyEnv`，已退出的受管理路由以 `ACCOUNT_SIGNED_OUT` 失败，而不会解析提供方自己的环境。退出登录移除存储的凭据但保留身份墓碑——账户引用仍绑定到其提供方账户，后续针对另一提供方账户的登录无法接管该墓碑。落在记录文法之外的手工声明路由键无法登录，因为对它的记录写入会以 `LlmError('UNSTORABLE_PROVIDER_ID')` 拒绝；这类路由改用 `apiKeyEnv` 或提供方 ambient 设置认证。
+
+存储记录是适配器自有、带版本的授权信封：`{dshAccountGrant: 1, generation, binding?: {digest, label}, credential?}`，作为 `grant` 载荷存储。`generation` 在每次登录和退出登录时推进，用于拦截跨越二者的登录尝试；`binding` 是对账户引用与提供方身份计算的 SHA-256 加掩码标签，因此不存储地址或提供方账户 ID。信封之前的记录会作为 pi-ai 裸凭据读取；普通令牌刷新保持该形状，以便仍在运行的旧进程读取它，只有有意的登录或退出登录才会升级它。本构建无法信任的信封版本或形状会以 `ACCOUNT_GRANT_VERSION_UNSUPPORTED`、`ACCOUNT_ENVELOPE_CORRUPT` 或 `ACCOUNT_RECORD_CORRUPT` 失败，而不会被重新解释。`modelAccounts` Host 服务向配置界面暴露脱敏账户列表、登录尝试、提问回答、取消与本地退出登录；该界面不传递任何令牌或授权载荷。
 
 ### 解析模型目录
 
@@ -136,7 +144,7 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 
 ### 设计理念
 
-适配器建立在不可变快照与按操作解析之上。每个操作都会在第一次 `await` 前捕获整个快照——profile 加一个持有每条路由所构建 `Provider` 的 `createModels()` 集合——配置变更会构建新集合而非修改使用中的集合，因此在一个配置下开始的请求绝不会在另一个配置下结束。路由自己的凭据引用经 harness seam 解析，并以请求 `apiKey` 选项传入，pi-ai 将其视为优先级最高的 auth 覆盖——这正是明确失败引用语义的所在。该覆盖未覆盖的一切都经集合自身的 auth 到达 pi-ai：凭据存储持有登录写入、刷新轮换的记录（以 `llm-pi-ai/<provider id>` 寻址），auth context 回答提供方解析时提出的 ambient 问题。两者跨快照保持稳定，因此配置变更重建集合时不会忘记谁已登录。运行时 import 使用 pi-ai 的 provider、API 与 utility 入口；`src/models.ts` 提供本适配器所需的少量 model helper，而不会求值 pi-ai 聚合入口。
+适配器建立在不可变快照与按操作解析之上。每个操作都会在第一次 `await` 前捕获整个快照——profile 加一个持有每条路由所构建 `Provider` 的 `createModels()` 集合——配置变更会构建新集合而非修改使用中的集合，因此在一个配置下开始的请求绝不会在另一个配置下结束。路由自己的凭据引用经 harness seam 解析，并以请求 `apiKey` 选项传入，pi-ai 将其视为优先级最高的 auth 覆盖——这正是明确失败引用语义的所在。该覆盖未覆盖的一切都经集合自身的 auth 到达 pi-ai：凭据存储持有登录写入、刷新轮换的记录（以 `llm-pi-ai/<accountRef>` 寻址），auth context 回答提供方解析时提出的 ambient 问题。两者跨快照保持稳定，因此配置变更重建集合时不会忘记谁已登录。运行时 import 使用 pi-ai 的 provider、API 与 utility 入口；`src/models.ts` 提供本适配器所需的少量 model helper，而不会求值 pi-ai 聚合入口。
 
 初始提示词文本和可用工具分别使用 pi-ai 的 `Context.systemPrompt` 与 `Context.tools`；后续系统消息和工具更新保留在 `Context.messages` 中。pi-ai 负责规范化这些字段，并应用所选协议的序列化规则。
 
@@ -145,7 +153,11 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Config 快照、目录及路由注册 |
-| [`src/auth.ts`](src/auth.ts) | 覆盖 harness 凭据平面的凭据存储与 ambient auth context |
+| [`src/account-identity.ts`](src/account-identity.ts) | 路由到账户的推导与可验证身份的提供方范围 |
+| [`src/account-ids.ts`](src/account-ids.ts) | 带品牌的账户、尝试与提问 ID 及浏览器安全的线上解析器 |
+| [`src/accounts-types.ts`](src/accounts-types.ts) | 管理界面的浏览器安全账户与尝试视图 |
+| [`src/accounts.ts`](src/accounts.ts) | Host 账户服务：列表、登录尝试、提问、退出登录围栏 |
+| [`src/auth.ts`](src/auth.ts) | 凭据存储、账户授权信封、身份绑定与 ambient auth context |
 | [`src/login.ts`](src/login.ts) | 面向提供登录的已安装提供方的授权流程 |
 | [`src/config.ts`](src/config.ts) | Profile schema、解析与可服务性校验 |
 | [`src/catalog.ts`](src/catalog.ts) | 已安装目录集成与漂移门禁 |
@@ -160,7 +172,7 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 
 ### 注册与目录
 
-插件会在可配置提供方目录中声明它能认证的每个已安装目录提供方，并加入当前 profile 声明的每条路由，因此配置界面可以在任何路由存在之前提供完整目录。目录列出了模型却没有聊天模型的提供方（例如只有分类器模型）不进入目录，也不注册登录流程，因为本适配器只分派聊天请求。每个条目都携带 `declared`——pi-ai 是否在该键下不提供任何内容——因为只有适配器能区分手工声明路由与收窄目录路由。目录条目以 `defaultBaseURL` 表示提供方的固定端点或全部模型共用的固定端点，以 `baseURLEnv` 表示端点配置变量，以 `nativeAuth` 表示认证变量和 OAuth 可用性。不同模型的端点和未展开的 URL 模板不会显示为单一固定默认值。路由注册具有原子性：与其他适配器冲突的候选集合会让此前路由继续服务。零路由的裸挂载即休眠姿态：settings 分节提供 profile 前不注册任何内容，分节清空时路由随之消失。
+插件会在可配置提供方目录中声明它能认证的每个已安装目录提供方，并加入当前 profile 声明的每条路由，因此配置界面可以在任何路由存在之前提供完整目录。每个条目都指明其目录默认值来自哪个已安装 `catalogProvider`——在提供方自有的行上等于路由键——并且仅当该提供方的授权暴露可验证账户身份时才标记 `accountCapable`。目录列出了模型却没有聊天模型的提供方（例如只有分类器模型）不进入目录，也不注册登录流程，因为本适配器只分派聊天请求。每个条目都携带 `declared`——pi-ai 是否在该键下不提供任何内容——因为只有适配器能区分手工声明路由与收窄目录路由。目录条目以 `defaultBaseURL` 表示提供方的固定端点或全部模型共用的固定端点，以 `baseURLEnv` 表示端点配置变量，以 `nativeAuth` 表示认证变量和 OAuth 可用性。不同模型的端点和未展开的 URL 模板不会显示为单一固定默认值。路由注册具有原子性：与其他适配器冲突的候选集合会让此前路由继续服务。零路由的裸挂载即休眠姿态：settings 分节提供 profile 前不注册任何内容，分节清空时路由随之消失。
 
 <a id="generated-provider-metadata"></a>
 ### 生成的提供方元数据
@@ -244,7 +256,10 @@ pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 
 这些限制说明适配器在哪里停止、由未来工作接续。它们是当前包约束，不是通用 pi-ai 对比或任务积压。
 
 - **`maxRequestImageBytes` 只计算 base64 图片载荷**，文本、工具、描述符与 JSON 结构在该上限之外，因此它必须留有余量地低于网关请求体上限。
-- **登录只存在于发起它的进程中**——授权尝试不持久，因此登录中途刷新页面会放弃它，用户需要重新开始。退出登录是对已存储记录执行 `deleteRecord`，只在本地忘记它，不会告知签发方。
+- **登录尝试只存在于发起它的进程中**——尝试不持久，因此登录中途刷新页面会放弃它，用户需要重新开始。退出登录移除存储的凭据但保留身份墓碑，不会在签发方撤销任何内容，也不会移除绑定该账户的路由。
+- **附加账户需要可验证身份**——目前只有 `openai-codex` 授权暴露稳定的提供方账户 ID，因此附加账户与重新认证绑定仅对它提供；其他提供方保持单一默认账户登录，api-key 授权无法绑定身份。
+- **返回另一提供方账户的刷新会让请求失败**——存储记录保留先前的凭据和绑定，因此必须有意识地重新认证该账户。
+- **无身份绑定的受管理记录可以被 api-key 登录替换**——若默认账户的 OAuth 授权没有暴露提供方身份，就没有需要保护的绑定，因此 api-key 登录会替换其凭据，同时保留带版本的信封及其代次（退出/登录围栏仍然有效）。绑定了身份的账户绝不会这样被替换。
 - **OpenAI 不提供 ChatGPT 登录**——pi-ai 的 Sign in with ChatGPT 用应用提供的稳定 UUID 向 OpenAI 标识安装实例，而 harness 没有用于第三方账号登录的安装 ID；`openai` 路由改用 API key 登录。
 - **提供方原生发现经本插件的 ambient context 回答**——不点名凭据的路由交由目录提供方自身解析，它会询问环境值（`AZURE_OPENAI_API_KEY`、`AWS_PROFILE` 及各提供方自有集合）与本地凭据文件。两个问题都在这里得到回答：凭据 seam 先于进程环境被查询，文件存在性则针对宿主进程的文件系统以 `~` 展开后检查。它做不到的是*读取*凭据文件内容——自行解析 `~/.aws/credentials` 的提供方会直接读取，不经该 seam。
 - **重置恢复继承配置**——重置下层 profile 提供的路由会恢复该路由。

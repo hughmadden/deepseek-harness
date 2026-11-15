@@ -23,13 +23,17 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { CredentialInfo, LlmNativeAuth, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
+import type {
+  CredentialInfo, LlmNativeAuth, ModelAccountView, SettingsNamespaceView, SettingsPathOpView,
+} from '@deepseek-ai/dsh-api-remotes/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   DeepSeekModelsEditor, modelDrafts, validateDeepSeekModels,
 } from './DeepSeekModelsEditor.tsx'
 import type { DeepSeekModelsValidationFailure } from './DeepSeekModelsEditor.tsx'
+import { AccountStatus } from './ModelAccountsPanel.tsx'
+import { accountSignInKey } from './model-accounts.ts'
 import { apiKeyFailure } from './apiKey.ts'
 import { EditorFooter } from './EditorFooter.tsx'
 import { ModelListEditor } from './ModelListEditor.tsx'
@@ -82,6 +86,15 @@ export interface ProviderEditorProps {
   credential?: CredentialInfo
   /** Redacted checks for the profile's named reference or the provider's native variables. */
   credentialChecks?: Readonly<Record<string, CredentialInfo>>
+  /**
+   * The native account this route is bound to, when the route id derives one.
+   * The binding is read-only here: changing accounts means creating a route.
+   */
+  account?: ModelAccountView
+  /** Begin the bound account's sign-in or re-authentication. */
+  onAccountSignIn?: () => void
+  /** Whether another sign-in attempt keeps the bound account's action disabled. */
+  accountSuspended?: boolean
   /** Section copy. */
   t: (key: keyof typeof en) => string
   /** Disable writes (read-only settings provider). */
@@ -398,6 +411,8 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       </Tooltip>
     )
     // A provider with no native key authentication has no key for this field to store.
+    // Account management is additive: a route whose profile names a key reference
+    // still edits it, and a keyless profile authenticates through its account.
     const keylessNativeAuth = nativeAuth?.env.length === 0 && nativeAuth.oauth
     const keyPlaceholder = keyHint === undefined || props.credentialRequired === true
       ? t('keyPlaceholder')
@@ -413,8 +428,38 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       },
       onReset: () => { setDraft(current => schema.deletePath(current, ['models'])) },
     }
+    const account = props.account
     return (
       <>
+        {account === undefined
+          ? null
+          : (
+            <div className={styles['routeAccount']}>
+              <span className={styles['fieldLabel']}>{t('routeAccountTitle')}</span>
+              <div className={styles['routeAccountHead']}>
+                <span className={styles['routeAccountLabel']}>{account.displayLabel}</span>
+                <AccountStatus account={account} t={t} />
+              </div>
+              <p className={styles['advancedHint']}>
+                {t('routeAccountBinding').replace('{account}', () => account.displayLabel)}
+              </p>
+              {namedRef === undefined ? null : <p className={styles['advancedHint']}>{t('routeAccountKeyWins')}</p>}
+              {props.onAccountSignIn === undefined
+                ? null
+                : (
+                  <div>
+                    <button
+                      type="button"
+                      className={styles['secondaryButton']}
+                      disabled={disabled || props.accountSuspended === true}
+                      onClick={props.onAccountSignIn}
+                    >
+                      {t(accountSignInKey(account))}
+                    </button>
+                  </div>
+                )}
+            </div>
+          )}
         {keylessNativeAuth
           ? null
           : <div className={styles['field']}>

@@ -11,6 +11,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {
   CredentialInfo, LlmConfigurableProvider, LlmNativeAuth, LlmProviderInfo, SettingsNamespaceView,
 } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelAccountView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SettingsDescribeFace } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -22,8 +23,16 @@ import type { SettingsSchemaOperations } from './schema-operations.ts'
  */
 const PROBE_ROUTE = '\u0000probe'
 
+/** Account-capability facts the directory may report for one route. */
+export interface AccountCapabilityView {
+  /** Whether this route accepts a native model account. */
+  readonly accountCapable?: boolean
+  /** Canonical pi-ai provider an account-bound alias route belongs to. */
+  readonly catalogProvider?: string
+}
+
 /** One provider row after joining the configurable directory with live routes. */
-export interface ProviderDirectoryEntry {
+export interface ProviderDirectoryEntry extends AccountCapabilityView {
   readonly provider: string
   readonly displayName: string
   readonly settingsNs: string
@@ -48,18 +57,23 @@ export function joinProviderDirectory(
 ): ProviderDirectoryEntry[] {
   const active = new Set(registered.map(provider => provider.id))
   const declared = new Set(directory.map(entry => entry.provider))
-  const rows: ProviderDirectoryEntry[] = directory.map(entry => ({
-    provider: entry.provider,
-    displayName: entry.displayName,
-    settingsNs: entry.settingsNs,
-    settingsPath: [...entry.settingsPath],
-    active: active.has(entry.provider),
-    ...entry.declared === undefined ? {} : { declared: entry.declared },
-    ...entry.defaultBaseURL === undefined ? {} : { defaultBaseURL: entry.defaultBaseURL },
-    ...entry.baseURLEnv === undefined ? {} : { baseURLEnv: entry.baseURLEnv },
-    ...entry.nativeAuth === undefined ? {} : { nativeAuth: entry.nativeAuth },
-    ...entry.error === undefined ? {} : { error: entry.error },
-  }))
+  const rows: ProviderDirectoryEntry[] = directory.map((entry) => {
+    const capability = entry as LlmConfigurableProvider & AccountCapabilityView
+    return {
+      provider: entry.provider,
+      displayName: entry.displayName,
+      settingsNs: entry.settingsNs,
+      settingsPath: [...entry.settingsPath],
+      active: active.has(entry.provider),
+      ...entry.declared === undefined ? {} : { declared: entry.declared },
+      ...entry.defaultBaseURL === undefined ? {} : { defaultBaseURL: entry.defaultBaseURL },
+      ...entry.baseURLEnv === undefined ? {} : { baseURLEnv: entry.baseURLEnv },
+      ...entry.nativeAuth === undefined ? {} : { nativeAuth: entry.nativeAuth },
+      ...capability.accountCapable === undefined ? {} : { accountCapable: capability.accountCapable },
+      ...capability.catalogProvider === undefined ? {} : { catalogProvider: capability.catalogProvider },
+      ...entry.error === undefined ? {} : { error: entry.error },
+    }
+  })
   for (const provider of registered) {
     if (declared.has(provider.id)) continue
     rows.push({
@@ -329,20 +343,34 @@ export class ModelsSettingsStore {
 }
 
 /**
+ * Whether a stored native account can serve requests as it stands: a current
+ * grant serves, and so does an expired access token whose grant carries a
+ * refresh token, because the next request renews it.
+ * @param account - one redacted account.
+ * @returns whether its routes can attempt a request.
+ */
+export function accountCanServe(account: ModelAccountView): boolean {
+  return account.status === 'authorized' || (account.status === 'expired' && account.canRefresh === true)
+}
+
+/**
  * Whether a joined row can serve model requests as it stands: the route is
  * registered with the adapter registry, and whatever credential its resolved
- * profile names is stored. A profile naming no reference authenticates through
- * the provider's own path (the Bedrock chain, Vertex ADC, a gateway that needs
- * nothing), as does a live route with no settings address at all, so neither
- * owes this page a key.
+ * profile names is stored. A named reference takes precedence, so a key
+ * profile owes a configured credential even beside a signed-in account. A
+ * profile naming no reference authenticates through the provider's own path
+ * (the Bedrock chain, Vertex ADC, a gateway that needs nothing), or through a
+ * native account when one is bound, so neither owes this page a key.
  * @param row - one joined provider row.
+ * @param account - the native account joined to this route, when it has one.
  * @returns whether the user already has this provider to talk to.
  */
-export function providerUsable(row: ProviderRow): boolean {
+export function providerUsable(row: ProviderRow, account?: ModelAccountView): boolean {
   if (!row.entry.active) return false
   if (row.entry.provider === 'deepseek-account') return row.accountAvailable === true
-  if (row.apiKeyEnv === undefined) return true
-  return row.credential?.configured === true
+  if (row.apiKeyEnv !== undefined) return row.credential?.configured === true
+  if (account !== undefined) return accountCanServe(account)
+  return true
 }
 
 /** First-run onboarding readiness derived only from the shared Models join. */
@@ -369,9 +397,14 @@ export type OnboardingReadiness =
  * whether prompting can help. A missing official configurable-provider
  * declaration means the adapter is not repairable by navigating to Models.
  * @param state - current shared Models join snapshot.
+ * @param accounts - current redacted model accounts, so a route bound to a
+ * signed-in account ends the step exactly like a configured key does.
  * @returns the onboarding state without reading a parallel fact source.
  */
-export function onboardingReadiness(state: ModelsSettingsState): OnboardingReadiness {
+export function onboardingReadiness(
+  state: ModelsSettingsState,
+  accounts: readonly ModelAccountView[] = [],
+): OnboardingReadiness {
   if ((state.status === 'idle' || state.status === 'loading') && state.rows.length === 0) {
     return { kind: 'loading' }
   }
@@ -381,7 +414,11 @@ export function onboardingReadiness(state: ModelsSettingsState): OnboardingReadi
       reason: 'load-failed',
     }
   }
-  if (state.rows.some(providerUsable)) return { kind: 'provider-ready' }
+  const accountFor = (routeId: string): ModelAccountView | undefined => accounts.find(account =>
+    account.routeId === routeId || account.boundRoutes.includes(routeId))
+  if (state.rows.some(row => providerUsable(row, accountFor(row.entry.provider)))) {
+    return { kind: 'provider-ready' }
+  }
   const row = state.rows.find(candidate =>
     candidate.entry.provider === 'deepseek-official'
     && candidate.entry.settingsNs === 'llm-deepseek'

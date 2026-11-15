@@ -25,7 +25,7 @@ import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, IconPlusOutlineRegular, Modal, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import type { LlmNativeAuth, SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
+import type { LlmNativeAuth, ModelAccountView, SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls this package's SlotMap merge (the two Models child slots).
 import type {} from './slot-contract.ts'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
@@ -34,6 +34,14 @@ import type { ModelsSettingsStore, ProviderRow } from './store.ts'
 import type { ModelsOperations } from './operations.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { ProviderEditor, type ProviderEditorProps } from './ProviderEditor.tsx'
+import { AccountStatus, ModelAccountsPanel } from './ModelAccountsPanel.tsx'
+import { accountOnRoute, accountProviderChoices, accountSignInKey, isModelAccountProvider } from './model-accounts.ts'
+import type { ModelAccountFailure } from './model-account-operations.ts'
+import type { ModelAccountsActions, ModelAccountsState } from './model-accounts.ts'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
+
+/** The account snapshot source the slot renderer binds as a hook. */
+type ModelAccountsStoreSource = SnapshotStore<ModelAccountsState>
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
 
@@ -44,13 +52,40 @@ export interface ModelsSectionInjected {
   hooks: {
     /** Page snapshot bound by the UI renderer as useSnapshot. */
     snapshot: ModelsSettingsStore['store']
+    /** Account list + attempt snapshot bound by the UI renderer as useModelAccounts. */
+    modelAccounts: ModelAccountsStoreSource
   }
   /** The Host operations the section and its cards invoke. */
   operations: ModelsOperations
+  /** The account actions the account block invokes. */
+  modelAccounts?: ModelAccountsActions
   /** Settings schema and immutable path callbacks. */
   schema: SettingsSchemaOperations
   /** Section copy. */
   t: (key: keyof typeof en) => string
+}
+
+/**
+ * A page mounted without the account face keeps rendering its provider rows;
+ * the account block renders only when the production inject face supplies it.
+ */
+const EMPTY_MODEL_ACCOUNTS: ModelAccountsState = {
+  status: 'ready',
+  error: null,
+  accounts: [],
+  attempt: undefined,
+  starting: false,
+  finishing: false,
+  answering: false,
+  cancelling: false,
+  failure: undefined,
+  logoutBusy: undefined,
+  logoutFailure: undefined,
+}
+
+/** Inert account snapshot used while the page has no account face bound. */
+function useEmptyModelAccounts<Selected>(selector: (state: ModelAccountsState) => Selected): Selected {
+  return selector(EMPTY_MODEL_ACCOUNTS)
 }
 
 /**
@@ -119,15 +154,24 @@ interface ProviderEditorRenderProps extends Pick<
 > {
   target: EditorTarget
   row: ProviderRow
+  /** The native account this route derives, when it has one. */
+  account?: ModelAccountView
+  /** Whether another sign-in attempt holds the route's account action. */
+  accountSuspended: boolean
+  /** Begin the bound account's sign-in or re-authentication. */
+  onAccountSignIn?: () => void
 }
 
 /** Render an editor for either the setup posture or an expanded provider row. */
-function renderProviderEditor({ target, row, ...props }: ProviderEditorRenderProps): ReactNode {
+function renderProviderEditor({ target, row, account, accountSuspended, onAccountSignIn, ...props }: ProviderEditorRenderProps): ReactNode {
   return (
     <ProviderEditor
       provider={target.provider}
       displayName={target.displayName}
       settingsPath={target.settingsPath}
+      {...account === undefined ? {} : { account }}
+      {...onAccountSignIn === undefined ? {} : { onAccountSignIn }}
+      accountSuspended={accountSuspended}
       {...target.declared === true ? { declared: true } : {}}
       {...target.defaultBaseURL === undefined ? {} : { defaultBaseURL: target.defaultBaseURL }}
       {...target.baseURLEnv === undefined ? {} : { baseURLEnv: target.baseURLEnv }}
@@ -176,10 +220,12 @@ export async function removeProviderProfile(
  * ordinary row with the missing-key dot, since nothing here is blocking them.
  * @param row - the joined provider row.
  * @param anyUsable - whether any joined row can already serve requests.
+ * @param accountBound - whether the route derives a native account (its
+ *   credential is the account grant, not an API key this page can store).
  * @returns whether to render the setup card.
  */
-export function needsSetup(row: ProviderRow, anyUsable: boolean): boolean {
-  if (anyUsable || row.entry.provider === 'deepseek-account') return false
+export function needsSetup(row: ProviderRow, anyUsable: boolean, accountBound = false): boolean {
+  if (accountBound || anyUsable || row.entry.provider === 'deepseek-account') return false
   if (row.entry.settingsPath.length > 0) return false
   return row.credential?.configured !== true
 }
@@ -236,17 +282,33 @@ export function providerCopy(template: string, target: ProviderIdentity): string
  * @returns the section, or null while the shell has not injected yet.
  */
 export function ModelsSection(props: ModelsSectionProps): ReactNode {
-  const { controller, useSnapshot, operations, schema, t, renderSlot } = props
+  const { controller, useSnapshot, operations, modelAccounts, schema, t, renderSlot, useModelAccounts } = props
   if (
     controller === undefined || useSnapshot === undefined || operations === undefined
     || schema === undefined || t === undefined
   ) return null
-  return <Loaded injected={{ controller, useSnapshot, operations, schema, t }} renderSlot={renderSlot} />
+  return (
+    <Loaded
+      injected={{ controller, operations, schema, t }}
+      modelAccounts={modelAccounts}
+      useModelAccounts={useModelAccounts}
+      renderSlot={renderSlot}
+      useSnapshot={useSnapshot}
+    />
+  )
 }
 
-function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderSlot: ModelsRenderSlot }): ReactNode {
+function Loaded({ injected, modelAccounts, useModelAccounts, renderSlot, useSnapshot }: {
+  injected: Pick<ModelsSectionFace, 'controller' | 'operations' | 'schema' | 't'>
+  modelAccounts: ModelAccountsActions | undefined
+  useModelAccounts: ModelsSectionProps['useModelAccounts']
+  renderSlot: ModelsRenderSlot
+  useSnapshot: NonNullable<ModelsSectionProps['useSnapshot']>
+}): ReactNode {
   const { controller, operations, schema, t } = injected
-  const snapshot = injected.useSnapshot(value => value)
+  const snapshot = useSnapshot(value => value)
+  /* v8 ignore next -- the production slot always binds this seat */
+  const accountsSnapshot = (useModelAccounts ?? useEmptyModelAccounts)(value => value)
   const state = { ...snapshot, rows: snapshot.rows.map(row => row.entry.provider === 'deepseek-account'
     ? { ...row, entry: { ...row.entry, displayName: t('deepSeekAccount') } } : row) }
   /** A new or failed surface waits for a current snapshot; background refreshes preserve its drafts. */
@@ -329,6 +391,42 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
       .finally(() => { setDeleting(false) })
   }
 
+  /**
+   * Finish a successful sign-in: a re-authentication has a route already, and
+   * an added account gets its own route profile — the one place the binding is
+   * written, from the account id the Host derived the route id from.
+   */
+  const finishAccountLogin = async (account: ModelAccountView): Promise<ModelAccountFailure | undefined> => {
+    const current = controller.store.getSnapshot()
+    const alreadyRouted = account.boundRoutes.length > 0
+      || current.rows.some(row => row.entry.provider === account.routeId && row.configured)
+    if (alreadyRouted) return undefined
+    const namespace = current.namespaces.get('llm-pi-ai')
+    if (namespace === undefined) return { code: 'model-account/route-unavailable', message: '' }
+    const written = await operations.writeSettings('llm-pi-ai', [{
+      op: 'set',
+      path: ['providers', account.routeId],
+      value: { account: account.accountRef, catalogProvider: account.catalogProvider, displayName: account.displayLabel },
+    }], namespace.revision)
+    if (written.kind !== 'written') {
+      return written.kind === 'conflict'
+        ? { code: 'model-account/route-conflict', message: written.message }
+        : { code: 'model-account/route-rejected', message: written.message }
+    }
+    await controller.load()
+    setSavedTarget({ provider: account.routeId, displayName: account.displayLabel })
+    return undefined
+  }
+
+  /** Begin or re-run one account's native sign-in. */
+  const startAccountLogin = (account: ModelAccountView): void => {
+    if (modelAccounts === undefined) return
+    void modelAccounts.startLogin(
+      { catalogProvider: account.catalogProvider, accountRef: account.accountRef },
+      { onSucceeded: finishAccountLogin },
+    )
+  }
+
   if (state.status === 'idle') void controller.load()
   if (state.status === 'error') {
     /* v8 ignore next -- an error status always carries text; the fallback satisfies the nullable type */
@@ -362,9 +460,26 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     ? savedTarget
     : { provider: savedRow.entry.provider, displayName: savedRow.entry.displayName }
 
+  // Account routes are ordinary registered routes whose credential is the
+  // stored grant; the account list is the single fact source for which route
+  // uses which account, and never the route id's spelling.
+  const accounts = accountsSnapshot.accounts
+  const accountSuspended = accountsSnapshot.starting
+    || accountsSnapshot.attempt !== undefined || accountsSnapshot.finishing
+  const accountProviders = accountProviderChoices(state.rows, accounts)
+  const accountOf = (routeId: string): ModelAccountView | undefined => accountOnRoute(accounts, routeId)
+  // A signed-out default account exists for every provider that ships a login;
+  // only an account-capable route (or one with a stored grant) surfaces it, so
+  // an ordinary API-key row never gains an unrelated "sign in" action.
+  const routeHasAccount = (row: ProviderRow): ModelAccountView | undefined => {
+    const account = accountOf(row.entry.provider)
+    if (account === undefined) return undefined
+    return isModelAccountProvider(row.entry) || account.status !== 'missing' ? account : undefined
+  }
   // One fact decides both first-run postures on this page and the onboarding
-  // step: whether the user already has a provider to talk to.
-  const anyUsable = state.rows.some(providerUsable)
+  // step: whether the user already has a provider to talk to, by key or by a
+  // signed-in account bound to a live route.
+  const anyUsable = state.rows.some(row => providerUsable(row, routeHasAccount(row)))
   const configured = state.rows.filter(row => row.configured)
   const configurable = state.rows.filter(row => state.namespaces.has(row.entry.settingsNs))
   const addable: AddableRow[] = state.rows.flatMap((row) => {
@@ -415,6 +530,17 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
       <h2 className={styles['title']}>{t('title')}</h2>
       <p className={styles['intro']}>{t('intro')}</p>
       {!state.writable && state.status === 'ready' ? <p className={styles['notice']}>{t('readOnly')}</p> : null}
+      {modelAccounts === undefined
+        ? null
+        : (
+          <ModelAccountsPanel
+            useAccounts={useModelAccounts ?? useEmptyModelAccounts}
+            actions={modelAccounts}
+            providers={accountProviders}
+            t={t}
+            onCreateRoute={finishAccountLogin}
+          />
+        )}
       {savedIdentity === undefined
         ? null
         : (
@@ -428,10 +554,11 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
           const namespace = state.namespaces.get(target.settingsNs)
           /* v8 ignore next -- the join marks a row configured only when its namespace resolved */
           if (namespace === undefined) return null
+          const account = routeHasAccount(row)
           const error = row.entry.error === undefined
             ? null
             : <p role="alert" className={styles['error']}>{row.entry.error}</p>
-          if (needsSetup(row, anyUsable) && !dismissedSetup.has(row.entry.provider)) {
+          if (needsSetup(row, anyUsable, account !== undefined) && !dismissedSetup.has(row.entry.provider)) {
             // First-run posture: the provider exists but has no key — the
             // setup card IS its presence on the page, until the user closes it.
             return (
@@ -440,6 +567,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                 {renderProviderEditor({
                   target,
                   row,
+                  accountSuspended,
                   namespace,
                   schema,
                   operations,
@@ -480,6 +608,14 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                       </span>
                     )
                     : null}
+                  {account === undefined
+                    ? null
+                    : (
+                      <>
+                        <span className={styles['rowAccountLabel']}>{account.displayLabel}</span>
+                        <AccountStatus account={account} t={t} />
+                      </>
+                    )}
                   {credentialConfigured
                     ? (
                       <span
@@ -501,6 +637,18 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                       : null}
                 </span>
                 <span className={styles['rowActions']}>
+                  {account === undefined
+                    ? null
+                    : (
+                      <button
+                        type="button"
+                        className={styles['secondaryButton']}
+                        disabled={accountSuspended}
+                        onClick={() => { startAccountLogin(account) }}
+                      >
+                        {t(accountSignInKey(account))}
+                      </button>
+                    )}
                   {/* The account catalog comes from the account listing; its model overrides live in cordis.patch.yml. */}
                   {row.entry.provider === 'deepseek-account'
                     ? null
@@ -553,6 +701,9 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                 ? renderProviderEditor({
                   target,
                   row,
+                  ...account === undefined ? {} : { account },
+                  accountSuspended,
+                  ...account === undefined ? {} : { onAccountSignIn: () => { startAccountLogin(account) } },
                   namespace,
                   schema,
                   operations,

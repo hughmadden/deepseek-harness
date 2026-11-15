@@ -11,7 +11,7 @@ Desktop product events use the optional [product analytics service](../product-a
 
 ## Summary
 
-`dsh-client-ui-settings-models` is the Models settings page of the dsh web client: users configure API keys (stored write-only under the profile's credential reference), edit each provider's model list, and hand-declare custom pi-ai routes, with provider rows and one editor card at a time. The page joins the provider directory, the settings document, and the credential descriptions into one shared snapshot, so a row's state stays consistent across all three. It also walks first-run users through two ordered dialogs — a versioned preview notice and the conditional official-DeepSeek credential step.
+`dsh-client-ui-settings-models` is the Models settings page of the dsh web client: it edits API keys (write-only under a profile's credential reference), provider model lists, and hand-declared pi-ai routes, joining the provider directory, settings document, and credential descriptions into one snapshot. It also walks first-run users through a preview notice and the conditional official-DeepSeek credential step, and manages native ChatGPT (Codex) accounts: redacted status, bound routes, Host-driven sign-in, re-authentication, and per-account sign-out.
 
 ## Table of Contents
 
@@ -46,6 +46,14 @@ API-key inputs start empty and use `autocomplete="new-password"` to ask browsers
 The primary field on an editor card is a single **API key** input — the page never asks for an environment-variable name. A typed key stores write-only through `credentials.set` under the profile's reference, deriving `<ROUTE>_API_KEY` when the profile has none, and the pi-ai profile records that derivation as `apiKeyEnv`, so `cordis.patch.yml` never carries a key value. Leaving a new pi-ai provider's key blank saves a reference-free profile and preserves provider-native authentication (for example the Bedrock credential chain or Vertex ADC). The field's placeholder and help tooltip use the profile's `apiKeyEnv` when it has one; otherwise they use the credential variables of the route's `nativeAuth`, excluding `baseURLEnv` address variables, in lookup order, as the configurable-provider directory reports them. These display hints omit references containing `oauth` (case-insensitively), and describe saved credentials followed by the displayed environment fallbacks. This presentation filter does not change the [credential resolution order](../../../docs/subsystems/credentials.md#resolution), the adapter's complete environment list, or an explicit reference. A filtered explicit reference still has a usable key input with the plain placeholder and no tooltip. A native route that has no key authentication omits the key field and authentication help entirely; an explicit reference still enables the field. A profile without a reference on a route without `nativeAuth`, such as a hand-declared route, shows the plain key placeholder and no tooltip. A row labels API-key state with a green solid dot only when a referenced credential is confirmed configured, and with a red solid dot only when a named reference is confirmed missing. A successful Apply emits a local accessible status message without echoing secret material.
 
 The editor uses redacted `CredentialInfo` to choose the saved-credential placeholder or environment detection, without displaying a credential-source label. Refreshing the snapshot updates an open editor without a separate probe. The hint never receives a credential value or changes field writability.
+
+### ChatGPT accounts
+
+A provider the directory reports as account-capable renders an account block above the provider rows. The block lists every account the Host knows, the remembered default included, with its masked label, status, and the model routes bound to it. **Expired** means the saved access token expired; when the Host reports the grant carries a refresh token, the next request refreshes it and re-authenticating is only a fallback, so an expired account is never labelled as requiring sign-in. **Signed out** is the only state that offers Sign in.
+
+**Add account** starts the provider's native sign-in and opens a dialog driven by the Host's attempt: the accumulated notices (each page link and device code is openable or copyable), the current text, secret, or select prompt, and Cancel. A failed attempt shows the Host's stable code as localized copy with Try again; a cancelled attempt stays visible until closed. Sign-in succeeds only after the Host stores the grant; the page then writes the deterministic route profile for that account, and a failed write keeps the dialog open with its diagnostic.
+
+Sign out confirms with the routes bound to that account, removes only that account's local sign-in, and keeps every route and every other account. Account-bound routes are ordinary directory rows: they show the masked account label and status with Re-authenticate, and their route editor shows the binding read-only. The binding is the route id, which derives from the account id, so changing accounts means creating a route, never editing one; the Host enforces the same rule. A catalog route keeps its API-key field, and a named credential reference takes precedence over the account for its requests. Non-Codex API-key and native-environment providers are unchanged.
 
 ### Editing a provider
 
@@ -99,6 +107,10 @@ Each settings write carries the card's current `revision`, so a concurrent write
 
 Concurrent `ModelsSettingsStore.load()` callers resolve after the current refresh publishes its ready or error snapshot, including callers whose reads were superseded. Older responses cannot publish or settle callers; a refresh started synchronously by a snapshot subscriber owns the waiting callers. Expected Remote failures remain snapshot diagnostics, while an unexpected rejection of the current read rejects its waiting callers.
 
+### Accounts
+
+`ModelAccountsController` owns two Host read paths instead of a second source of truth: the account list is read once and then replaced from its change stream, and the dialog renders the one attempt stream the page is showing. Start, answer, cancel, retry, and sign-out calls keep only the in-flight flags and the Host refusal; the list and attempt payloads stay the Host's own redacted snapshots. A dialog closed while its start call is still running withdraws the attempt it later hears about, and late frames from a superseded stream are ignored. The route write after a successful sign-in is the page's single binding write: one revision-fenced `providers.<routeId>` set carrying the account reference, canonical provider, and masked label.
+
 ### Onboarding coordinator
 
 The notice step owns its exact copy in `src/client/locales.ts` and its acknowledgement version in `src/onboarding-copy.ts`. Authenticated browsers compare and write `ui-settings-general.welcomeNoticeVersion` through the shared configuration form; only an explicit Continue records the current version, and an unavailable namespace or a refused write leaves the notice unacknowledged. Users who acknowledged an earlier version see the current notice again. The DeepSeek step targets `deepseek-official` in `llm-deepseek` and renders the existing `ProviderEditor` in credential-only mode inside the shared onboarding modal; `credentials.set` stays the only secret write, and no provider settings are changed.
@@ -144,6 +156,9 @@ These limits define the editor's field coverage and the page's reach; they are c
 - **The catalog select lists route identifiers** — `moonshotai`, `zai`, and the other pi-ai catalog ids appear as they are, with no product names, aliases, or search. A searchable picker with the custom form as one pinned entry would let the mode switch go; it needs the directory to carry display names first.
 - **Interrogation covers OpenAI-compatible and Anthropic Messages endpoints** — OpenAI protocols accept a standard `data` array or an enriched `models` map, while Anthropic uses its native model-listing route; every other protocol reports that it cannot be asked and its models are entered by hand.
 - **Undeclared live routes render nowhere** — a route registered without a configurable-provider declaration has no settings address; it stays visible in pickers but not on this page's rows.
+- **Account binding is immutable** — a route's account comes from its id; the route editor cannot switch accounts and no control rebinds an existing route. Changing accounts creates a new route.
+- **Account management covers providers that report account capability** — the directory's account-capability mark decides where Add account appears; a provider whose backend does not report it shows only its API-key or native-authentication flow.
+- **Sign-out is local** — it removes the stored grant and keeps every bound route; it does not revoke the provider session or delete API keys.
 
 <a id="dev-note"></a>
 ### Dev Note

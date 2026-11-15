@@ -655,6 +655,12 @@ export type PiAiModelOverride = Omit<PiAiModelProfile, 'id'>
 export interface RouteCatalogRequest {
   /** Provider route key, stamped onto every materialized model. */
   provider: string
+  /**
+   * Installed catalog provider whose models, endpoint, and protocols default
+   * this route. Absent means the route key names the installed provider
+   * itself; an alias route names the provider its route id was derived from.
+   */
+  catalogProvider?: string
   /** Wire protocol override; absent defers to each catalog model's own API. */
   api?: string
   /** Endpoint override; absent defers to the catalog model, then the catalog provider. */
@@ -863,8 +869,12 @@ export function resolveRouteModels(
   validation: 'strict' | 'deferred' = 'strict',
 ): RouteCatalog {
   const { provider } = request
-  const defaults = catalogModels(provider)
-  const providerBaseUrl = catalogProvider(provider)?.baseUrl
+  // The route key identifies the model route; the catalog provider it was
+  // derived from supplies the shipped models and endpoint. They differ only for
+  // an account alias, whose models must still be the provider's models.
+  const catalogId = request.catalogProvider ?? provider
+  const defaults = catalogModels(catalogId)
+  const providerBaseUrl = catalogProvider(catalogId)?.baseUrl
   // An absent `models` key and an empty one are the same request: the config
   // schema materializes `[]` for the absent case, and an empty catalog could
   // serve no request anyway, so both mean "serve the installed catalog".

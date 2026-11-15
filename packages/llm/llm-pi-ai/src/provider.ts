@@ -88,6 +88,12 @@ function harnessApiKeyAuth(name: string): ApiKeyAuth {
 export interface ProviderSpec {
   /** Provider route key; also the `Models` collection key and each model's `provider`. */
   provider: string
+  /**
+   * Installed catalog provider supplying the endpoint, auth, and API
+   * implementations. Absent means the route key names that provider itself;
+   * an account alias names the provider its route id was derived from.
+   */
+  catalogProvider?: string
   /** Display name for selectors and status labels. */
   displayName: string
   /** Wire protocol override; absent means each model keeps its catalog protocol. */
@@ -165,7 +171,7 @@ function reuseCatalogProvider(base: Provider, spec: ProviderSpec): Provider {
  * @throws Error when the route names a wire protocol this build cannot serve.
  */
 export function buildProvider(spec: ProviderSpec): Provider {
-  const catalog = catalogProvider(spec.provider)
+  const catalog = catalogProvider(spec.catalogProvider ?? spec.provider)
   // A catalog route keeping its catalog protocol reuses the catalog provider;
   // an explicit protocol means the deployment is repointing the route at a
   // different wire format, which only the protocol table can serve.

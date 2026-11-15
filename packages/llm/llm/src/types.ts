@@ -254,6 +254,19 @@ export interface LlmConfigurableProvider {
   provider: string
   /** Human-readable provider name for configuration surfaces. */
   displayName: string
+  /**
+   * Installed provider whose endpoint, protocol, authentication, and model
+   * catalog default this route. Present for a catalog-backed route, including
+   * an account alias whose route id differs from the provider id; absent for a
+   * route the adapter does not know as an installed provider.
+   */
+  catalogProvider?: string
+  /**
+   * Whether this route's canonical provider ships an account login the owning
+   * adapter offers, so a configuration surface may offer "add account" for it.
+   * Absent when the adapter draws no such distinction or the route has no login.
+   */
+  accountCapable?: boolean
   /** User-settings namespace whose section configures this provider. */
   settingsNs: string
   /**

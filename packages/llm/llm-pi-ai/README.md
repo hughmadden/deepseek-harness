@@ -74,7 +74,9 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
 
 | Field | Default | Meaning |
 |---|---|---|
-| `apiKeyEnv` | absent | Credential reference resolved per request; omission defers to pi-ai ambient discovery |
+| `apiKeyEnv` | absent | Credential reference resolved per request; omission defers to pi-ai ambient discovery on an implicit route |
+| `catalogProvider` | the route key | Installed provider supplying endpoint, protocol, auth, and catalog; a guard that must equal the provider derived from the route id |
+| `account` | derived from the route id | Credential account the route serves; a guard that must equal the account derived from the route id |
 | `displayName` | provider name | Label shown by selector surfaces |
 | `api` | catalog protocol | Wire protocol; only needed for routes the catalog does not supply |
 | `baseURL` | catalog endpoint | Endpoint of every model on the route |
@@ -92,7 +94,13 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Sign in to a provider
 
-A provider pi-ai ships a login for can be signed into through the harness authorization seam: the flow offers OAuth or an interactive key prompt (a key is typed into pi-ai's own login prompt, not into the settings form), and the resulting credential is stored in the harness credential store at `llm-pi-ai/<provider id>`. The stored sign-in authenticates its route beneath any `apiKeyEnv` override and refreshes itself under the store's cross-process lock; signing out deletes the stored record. A hand-declared route key outside the record grammar — a lowercase hyphenated identifier — cannot be signed into, because a record write for it refuses with `LlmError('UNSTORABLE_PROVIDER_ID')`; such a route authenticates through `apiKeyEnv` or ambient provider settings instead.
+A provider pi-ai ships a login for can be signed into through the harness authorization seam: the flow offers OAuth or an interactive key prompt (a key is typed into pi-ai's own login prompt, not into the settings form), and the resulting credential is stored in the harness credential store under the account reference — `llm-pi-ai/<accountRef>`, where the default account of an installed provider is addressed by the provider id itself. The stored sign-in authenticates its route and refreshes itself under the store's cross-process lock.
+
+The route id is the durable account binding. A catalog route is named exactly by its installed provider id and serves that provider's default account. An additional account is named `<provider>-<8 hex>` and an alias over an account is `<accountRef>--<variant>`; deriving the account from the route id is what stops a configuration edit from re-pointing a persisted session at another account. Configuration may restate the derivation through `catalogProvider` and `account`, but a guard that disagrees with the route id fails resolution, and a route id that derives no installed provider stays an ordinary hand-declared route. Additional accounts and account management are offered only for providers whose grant exposes a stable vendor account identity (`openai-codex` today); every other provider keeps its single default-account sign-in.
+
+A managed account is never authenticated by an ambient fallback: a profile naming `account` cannot also name `apiKeyEnv`, and a signed-out managed route fails with `ACCOUNT_SIGNED_OUT` instead of resolving the provider's own environment. Signing out removes the stored credential but keeps an identity tombstone — the account reference stays bound to its vendor account, and a tombstone that a later login for another vendor account cannot take over. A hand-declared route key outside the record grammar cannot be signed into, because a record write for it refuses with `LlmError('UNSTORABLE_PROVIDER_ID')`; such a route authenticates through `apiKeyEnv` or ambient provider settings instead.
+
+The stored record is an adapter-owned, versioned grant envelope: `{dshAccountGrant: 1, generation, binding?: {digest, label}, credential?}` stored as the `grant` payload. The generation advances on every login and logout and fences a login staged across either; the binding is a SHA-256 over the account reference and the vendor identity plus a masked label, so no address or provider account id is stored. A record written before the envelope existed is read as pi-ai's bare credential; an ordinary token refresh keeps it in that shape so a still-running older process can read it, and a deliberate sign-in or sign-out is what upgrades it. An envelope version or shape this build cannot trust fails with `ACCOUNT_GRANT_VERSION_UNSUPPORTED`, `ACCOUNT_ENVELOPE_CORRUPT`, or `ACCOUNT_RECORD_CORRUPT` rather than being reinterpreted. The `modelAccounts` Host service exposes the redacted account list, login attempts, prompt answers, cancellation, and local logout to the configuration surface; no token or grant payload crosses that surface.
 
 ### Resolve the model catalog
 
@@ -145,8 +153,12 @@ Initial prompt text and active tools use pi-ai's `Context.systemPrompt` and `Con
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Config snapshots, directory and route registration |
-| [`src/auth.ts`](src/auth.ts) | The credential store and ambient auth context over the harness credential plane |
-| [`src/login.ts`](src/login.ts) | Authorization flows for the installed providers that ship a login |
+| [`src/account-identity.ts`](src/account-identity.ts) | Route-to-account derivation and the verifiable-identity provider scope |
+| [`src/account-ids.ts`](src/account-ids.ts) | Branded account, attempt, and prompt ids with browser-safe wire parsers |
+| [`src/accounts-types.ts`](src/accounts-types.ts) | Browser-safe account and attempt views of the management surface |
+| [`src/accounts.ts`](src/accounts.ts) | Host account service: listing, login attempts, prompts, logout fencing |
+| [`src/auth.ts`](src/auth.ts) | Credential store, account grant envelope, identity binding, ambient auth context |
+| [`src/login.ts`](src/login.ts) | Account-keyed authorization flows and the staged commit |
 | [`src/config.ts`](src/config.ts) | Profile schema, resolution, and serviceability checks |
 | [`src/catalog.ts`](src/catalog.ts) | Installed-catalog integration and drift gates |
 | [`src/provider-data.ts`](src/provider-data.ts) | Generated authentication and endpoint metadata for configuration surfaces |
@@ -160,7 +172,7 @@ Initial prompt text and active tools use pi-ai's `Context.systemPrompt` and `Con
 
 ### Registration and directory
 
-The plugin declares every installed catalog provider it can authenticate in the configurable-provider directory, joined with every route the current profiles declare, so configuration surfaces can offer the full catalog before any route exists. A catalog provider whose catalog lists models but no chat model, such as one of classifier models alone, is left out and gets no sign-in flow, because this adapter dispatches chat requests only. Each entry carries `declared` — whether pi-ai ships nothing under that key — because only the adapter can distinguish a hand-declared route from a narrowed catalog route. A catalog entry carries `defaultBaseURL` for a fixed provider endpoint or a fixed endpoint shared by all its models, `baseURLEnv` for endpoint configuration variables, and `nativeAuth` for authentication variables and OAuth availability. Different model endpoints and unresolved URL templates are not presented as one fixed default. Route registration is atomic: a candidate set that collides with another adapter leaves the previous routes serving. A bare mount with zero routes is the dormant posture: nothing registers until the Config supplies profiles, and routes drop when it empties.
+The plugin declares every installed catalog provider it can authenticate in the configurable-provider directory, joined with every route the current profiles declare, so configuration surfaces can offer the full catalog before any route exists. Each entry names the installed `catalogProvider` its catalog defaults come from — equal to the route key on the provider's own row — and marks `accountCapable` only when that provider's grant exposes a verifiable account identity. A catalog provider whose catalog lists models but no chat model, such as one of classifier models alone, is left out and gets no sign-in flow, because this adapter dispatches chat requests only. Each entry carries `declared` — whether pi-ai ships nothing under that key — because only the adapter can distinguish a hand-declared route from a narrowed catalog route. A catalog entry carries `defaultBaseURL` for a fixed provider endpoint or a fixed endpoint shared by all its models, `baseURLEnv` for endpoint configuration variables, and `nativeAuth` for authentication variables and OAuth availability. Different model endpoints and unresolved URL templates are not presented as one fixed default. Route registration is atomic: a candidate set that collides with another adapter leaves the previous routes serving. A bare mount with zero routes is the dormant posture: nothing registers until the Config supplies profiles, and routes drop when it empties.
 
 <a id="generated-provider-metadata"></a>
 ### Generated provider metadata
@@ -244,7 +256,10 @@ Recorded response content appends to the next request and does not invalidate it
 These limits define where the adapter stops and future work begins. They are current package constraints, not a general pi-ai comparison or a task backlog.
 
 - **`maxRequestImageBytes` counts base64 image payload only** — text, tools, descriptors, and JSON structure ride outside the bound, so it must sit below the gateway's request-body cap with headroom.
-- **A sign-in lives only in the process that started it** — an authorization attempt is not durable, so reloading the page mid-login abandons it and the human starts over. Signing out is `deleteRecord` on the stored record, which forgets it locally without telling the issuer.
+- **A sign-in attempt lives only in the process that started it** — an attempt is not durable, so reloading the page mid-login abandons it and the human starts over. Signing out removes the stored credential but keeps the identity tombstone, does not revoke anything at the issuer, and does not remove the route that binds the account.
+- **Additional accounts need a verifiable identity** — only `openai-codex` grants expose a stable vendor account id today, so additional accounts and re-authentication binding are offered only for it; other providers keep one default-account sign-in, and an api-key grant cannot be identity-bound.
+- **A refresh that returns another vendor account fails the request** — the stored record keeps its earlier credential and binding, so the account must be re-authenticated deliberately.
+- **An identityless managed record can be replaced by an api-key sign-in** — a default account whose OAuth grant exposed no vendor identity has no binding to protect, so an api-key sign-in replaces its credential while keeping the versioned envelope and its generation (logout/login fencing is preserved). A bound account is never replaced this way.
 - **OpenAI offers no ChatGPT sign-in** — pi-ai's Sign in with ChatGPT identifies the installation to OpenAI with a stable UUID the app supplies, and the harness keeps no installation ID meant for a third-party account sign-in; the `openai` route signs in with an API key.
 - **Provider-native discovery answers through this plugin's ambient context** — a route naming no credential defers to the catalog provider's own resolution, which asks for environment values (`AZURE_OPENAI_API_KEY`, `AWS_PROFILE`, and each provider's own set) and for local credential files. Both questions are answered here: the credential seam is consulted before the process environment, and file existence is checked against the host process's filesystem with `~` expanded. What it cannot do is *read* a credential file's contents — a provider that parses `~/.aws/credentials` itself does so directly, outside the seam.
 - **Reset restores inherited configuration** — resetting a route supplied by a lower profile layer restores that route.

@@ -12,6 +12,7 @@ import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelsSettingsState, ModelsSettingsStore } from './store.ts'
 import { onboardingReadiness } from './store.ts'
+import type { ModelAccountsActions, ModelAccountsState } from './model-accounts.ts'
 import type { ModelsOperations } from './operations.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { ProviderEditor } from './ProviderEditor.tsx'
@@ -29,9 +30,13 @@ export interface DeepSeekOnboardingInjected {
   hooks: {
     /** Shared Models-page join state, bound by the slot renderer. */
     models: SnapshotStore<ModelsSettingsState>
+    /** Shared redacted account state, bound by the slot renderer. */
+    modelAccounts: SnapshotStore<ModelAccountsState>
   }
   /** Shared Models-page join controller. */
   controller: ModelsSettingsStore
+  /** Account actions; the step starts the account read it projects readiness from. */
+  accounts: ModelAccountsActions
   /** The Host operations the reused Models credential editor writes through. */
   operations: ModelsOperations
   /** Settings schema and immutable path callbacks. */
@@ -56,14 +61,21 @@ function assertNever(_value: never): never {
  * @returns the onboarding modal or null when onboarding needs no intervention.
  */
 export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): ReactNode {
-  const { complete, controller, useModels, operations, schema, t, renderSlot, automatic, explicit = false } = props
+  const {
+    complete, controller, accounts, useModels, useModelAccounts, operations, schema, t, renderSlot, automatic, explicit = false,
+  } = props
   const [apiKey, setApiKey] = useState(explicit)
   const state = useModels(snapshot => snapshot)
-  const readiness = onboardingReadiness(state)
+  const accountState = useModelAccounts(snapshot => snapshot)
+  const readiness = onboardingReadiness(state, accountState.accounts)
 
   useEffect(() => {
     if ((automatic || explicit) && state.status === 'idle') void controller.load()
   }, [controller, state.status, automatic, explicit])
+
+  useEffect(() => {
+    if (automatic || explicit) accounts.ensure()
+  }, [accounts, automatic, explicit])
 
   useEffect(() => {
     if (

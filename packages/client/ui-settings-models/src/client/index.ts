@@ -25,6 +25,9 @@ import type { WelcomeNoticeInjected } from './WelcomeNotice.tsx'
 import { WelcomeNoticeStore } from './welcome-store.ts'
 import { ModelsSettingsStore } from './store.ts'
 import { createModelsOperations } from './operations.ts'
+import { ModelAccountsController } from './model-accounts.ts'
+import type { ModelAccountsActions } from './model-accounts.ts'
+import { createModelAccountOperations } from './model-account-operations.ts'
 import { createSettingsSchemaOperations } from './schema-operations.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelsKey } from './locales.ts'
 import { WELCOME_NOTICE_SETTINGS_NAMESPACE } from '../onboarding-copy.ts'
@@ -48,6 +51,9 @@ export type {
   ModelsSettingsState, ProviderDirectoryEntry, ProviderRow,
 } from './store.ts'
 export type { ModelDiscoveryOutcome, ModelsOperations, SettingsWriteOutcome } from './operations.ts'
+export type {
+  ModelAccountProviderChoice, ModelAccountsActions, ModelAccountsState,
+} from './model-accounts.ts'
 
 /**
  * Refetch the page snapshot only after its first load: an unopened Models
@@ -60,13 +66,22 @@ export function refreshIfLoaded(controller: ModelsSettingsStore): void {
 }
 
 /**
+ * Refetch the account list only after its first load, for the same reason.
+ * @param controller - the account controller.
+ */
+export function refreshAccountsIfLoaded(controller: ModelAccountsController): void {
+  if (controller.store.getSnapshot().status === 'idle') return
+  void controller.refresh()
+}
+
+/**
  * Required services (cordis fiber inject). The target slot is declared by
  * ui-settings' apply, whose activation order relative to this one is NOT
  * constrained; registration depends on each slot through `slots.inject()`.
  */
 export const inject = [
-  'slots', 'locale', 'remote', 'remote.credentials', 'remote.llm', 'remote.settings', 'remote.session',
-  'configForms', 'settingsSchema',
+  'slots', 'locale', 'remote', 'remote.credentials', 'remote.llm', 'remote.modelAccounts', 'remote.settings',
+  'remote.session', 'configForms', 'settingsSchema',
 ]
 
 /**
@@ -87,12 +102,25 @@ export function apply(ctx: ClientContext): void {
   // own `inject`; the cards receive callbacks and never a context.
   const operations = createModelsOperations(ctx)
   const controller = new ModelsSettingsStore(ctx, schema, ctx.configForms.describe())
+  const modelAccounts = new ModelAccountsController(createModelAccountOperations(ctx))
+  const modelAccountsActions: ModelAccountsActions = {
+    ensure: () => { modelAccounts.ensure() },
+    startLogin: (request, handlers) => modelAccounts.startLogin(request, handlers),
+    answerPrompt: answer => modelAccounts.answerPrompt(answer),
+    cancelLogin: () => modelAccounts.cancelLogin(),
+    dismissAttempt: () => { modelAccounts.dismissAttempt() },
+    retry: () => modelAccounts.retry(),
+    retryFinish: () => modelAccounts.retryFinish(),
+    logout: accountRef => modelAccounts.logout(accountRef),
+    refresh: () => modelAccounts.refresh(),
+  }
   // Registration-time text (the nav label thunk) and the inject faces share
   // one bound translate; copy freshness rides the locale revision.
   const t = ctx.locale.bind(NS) as ModelsSectionInjected['t']
   const injected = (): ModelsSectionInjected => ({
     controller,
-    hooks: { snapshot: controller.store },
+    modelAccounts: modelAccountsActions,
+    hooks: { snapshot: controller.store, modelAccounts: modelAccounts.store },
     operations,
     schema,
     t,
@@ -101,7 +129,8 @@ export function apply(ctx: ClientContext): void {
     automatic: credentialOnboarding,
     track: (name, attributes) => ctx.get('productAnalytics')?.track(name, attributes),
     controller,
-    hooks: { models: controller.store },
+    accounts: modelAccountsActions,
+    hooks: { models: controller.store, modelAccounts: modelAccounts.store },
     operations,
     schema,
     t,
@@ -120,15 +149,17 @@ export function apply(ctx: ClientContext): void {
   // follows its settings scope, so it needs no subscription here.
   ctx.effect(() => {
     const refreshModels = (): void => { refreshIfLoaded(controller) }
+    const refreshAccountState = (): void => { refreshAccountsIfLoaded(modelAccounts) }
     const disposers = [
-      ctx.remote.$on('settings/document-updated', () => { refreshModels() }),
-      ctx.remote.$on('credentials/record-updated', refreshModels),
+      ctx.remote.$on('settings/document-updated', () => { refreshModels(); refreshAccountState() }),
+      ctx.remote.$on('credentials/record-updated', () => { refreshModels(); refreshAccountState() }),
       ctx.remote.$on('credentials/reference-updated', refreshModels),
       ctx.remote.$on('llm/adapters-updated', refreshModels),
-      ctx.on('connection/reset', refreshModels),
+      ctx.on('connection/reset', () => { refreshModels(); refreshAccountState() }),
     ]
     return () => {
       welcomeController.dispose()
+      modelAccounts.dispose()
       for (const dispose of disposers) dispose()
     }
   }, 'ui-settings-models: pushed invalidations')

@@ -2066,6 +2066,115 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'modelAccounts',
+    summary: 'Account registry, login attempt coordinator, and local logout owner for the catalog providers this adapter serves.',
+    description: 'Account registry, login attempt coordinator, and local logout owner for the catalog providers this adapter serves.',
+    methods: [
+      {
+        signature: 'async list(): Promise<ModelAccountView[]>',
+        description: 'Read every account the surface may show, redacted.',
+        parameters: [],
+        returns: 'one view per installed provider\'s default account, opened account, or running attempt.',
+      },
+      {
+        signature: 'async startLogin(request: ModelAccountStartLoginRequest): Promise<ModelAccountAttemptView>',
+        description: 'Begin signing into an account, or join the attempt already running for it.',
+        parameters: [{ name: 'request', description: 'the provider, an optional existing account, and an optional method.' }],
+        returns: 'the attempt\'s current view; later phases arrive through {@link watchAttempt}.',
+        throws: ['{ModelAccountError} codes `REJECTED` (unknown provider/method) or `UNKNOWN_ACCOUNT`.'],
+      },
+      {
+        signature: 'async answerPrompt(id: AttemptId, prompt: PromptId, answer: string): Promise<void>',
+        description: 'Answer the prompt currently blocking a login attempt.',
+        parameters: [{ name: 'id', description: 'attempt identity from {@link startLogin} or {@link list}.' }, { name: 'prompt', description: 'the prompt identity the answer applies to.' }, { name: 'answer', description: 'the typed text or chosen option id.' }],
+        throws: ['{ModelAccountError} codes `UNKNOWN_ATTEMPT` or `STALE_PROMPT`.'],
+      },
+      {
+        signature: 'async cancelLogin(id: AttemptId): Promise<void>',
+        description: 'Withdraw a login attempt. A finished attempt is a no-op.',
+        parameters: [{ name: 'id', description: 'attempt identity.' }],
+        throws: ['{ModelAccountError} code `UNKNOWN_ATTEMPT`.'],
+      },
+      {
+        signature: 'async logout(account: AccountRef): Promise<void>',
+        description: 'Remove one selected account\'s stored credential, keeping the identity tombstone that binds the reference to its vendor account; the provider-side grant is untouched (there is no remote revocation), and bound routes keep their binding and then fail closed until the account signs in again.',
+        parameters: [{ name: 'account', description: 'account to sign out locally.' }],
+        throws: ['{ModelAccountError} codes `UNKNOWN_ACCOUNT` or `IN_USE` (a login for the account is running, or another logout of it is already in progress).'],
+      },
+      {
+        signature: 'async *watchAttempt(id: AttemptId, signal: AbortSignal): AsyncIterable<ModelAccountAttemptView>',
+        description: 'Follow one attempt until it settles.',
+        parameters: [{ name: 'id', description: 'attempt identity.' }, { name: 'signal', description: 'stream lifetime; ending it never cancels the login.' }],
+        returns: 'every phase change, ending with the terminal view.',
+        throws: ['{ModelAccountError} code `UNKNOWN_ATTEMPT`.'],
+      },
+      {
+        signature: 'async *watch(signal: AbortSignal): AsyncIterable<ModelAccountView[]>',
+        description: 'Follow the account list; the first yield is the complete current state.',
+        parameters: [{ name: 'signal', description: 'stream lifetime.' }],
+        returns: 'complete account views whenever anything they report changes.',
+      },
+      {
+        signature: 'invalidate(): void',
+        description: 'Wake watchers whose reported facts changed: route bindings, roles or the account set. Called by the plugin after it re-resolves configuration.',
+        parameters: [],
+      },
+    ],
+  },
+  {
+    key: 'modelAccountsController',
+    summary: 'Host service backing the generated `ctx.remote.modelAccounts` namespace.',
+    description: 'Host service backing the generated `ctx.remote.modelAccounts` namespace.',
+    methods: [
+      {
+        signature: '@Remote async list(): Promise<ModelAccountView[]>',
+        description: 'Read every account a Models page may show, redacted.',
+        parameters: [],
+        returns: 'one view per installed provider\'s default account, opened account, or running attempt.',
+        throws: ['RemoteError when the account service is absent from this composition.'],
+      },
+      {
+        signature: '@Remote async startLogin(request: ModelAccountStartLoginRequest): Promise<ModelAccountAttemptView>',
+        description: 'Begin signing into an account, or join the attempt already running for it.',
+        parameters: [{ name: 'request', description: 'provider, optional existing account, and optional method.' }],
+        returns: 'the attempt\'s current view; later phases arrive through `watchAttempt`.',
+        throws: ['RemoteError when the request is invalid, the service is absent, or the login cannot start.'],
+      },
+      {
+        signature: '@Remote async answerPrompt(attemptId: string, promptId: string, answer: string): Promise<void>',
+        description: 'Answer the prompt currently blocking a login attempt.',
+        parameters: [{ name: 'attemptId', description: 'attempt identity from `startLogin` or `list`.' }, { name: 'promptId', description: 'the prompt identity the answer applies to.' }, { name: 'answer', description: 'the typed text or chosen option id.' }],
+        throws: ['RemoteError when the request is invalid, the service is absent, or the prompt is stale.'],
+      },
+      {
+        signature: '@Remote async cancelLogin(attemptId: string): Promise<void>',
+        description: 'Withdraw a login attempt; a finished attempt is a no-op.',
+        parameters: [{ name: 'attemptId', description: 'attempt identity.' }],
+        throws: ['RemoteError when the request is invalid, the service is absent, or the attempt is unknown.'],
+      },
+      {
+        signature: '@Remote async logout(accountRef: string): Promise<void>',
+        description: 'Remove one selected account\'s stored credential, keeping the identity tombstone that binds the reference to its vendor account; bound routes keep their binding and then fail closed until the account signs in again.',
+        parameters: [{ name: 'accountRef', description: 'account to sign out locally.' }],
+        throws: ['RemoteError when the request is invalid, the service is absent, or a login for it is running.'],
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async * watchAttempt(attemptId: string, signal: AbortSignal): AsyncIterable<ModelAccountAttemptView>',
+        description: 'Follow one login attempt until it settles.',
+        parameters: [{ name: 'attemptId', description: 'attempt identity.' }, { name: 'signal', description: 'stream lifetime; ending it never cancels the login.' }],
+        returns: 'every phase change, ending with the terminal view.',
+        throws: ['RemoteError when the attempt is unknown or the service is absent.'],
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async * watch(signal: AbortSignal): AsyncIterable<ModelAccountView[]>',
+        description: 'Follow the account list; the first yield is the complete current state.',
+        parameters: [{ name: 'signal', description: 'stream lifetime.' }],
+        returns: 'complete account views whenever anything they report changes.',
+        throws: ['RemoteError when the account service is absent from this composition.'],
+      },
+    ],
+  },
+  {
     key: 'officeToPdf',
     summary: 'A provider lifetime owns all converters, queued calls, and temporary files.',
     description: 'A provider lifetime owns all converters, queued calls, and temporary files.',
@@ -5320,6 +5429,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AccountProfile {\n    readonly id: AccountUserId | null;\n    readonly name: string | null;\n    readonly contact: string | null;\n    readonly avatarUrl?: string | null;\n}',
   },
   {
+    name: 'AccountRef',
+    declaration: 'export type AccountRef = Branded<\'AccountRef\'>;',
+  },
+  {
     name: 'AccountUserId',
     declaration: 'export type AccountUserId = Branded<\'AccountUserId\'>;',
   },
@@ -5566,6 +5679,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AttachmentId',
     declaration: 'export type AttachmentId = Branded<\'AttachmentId\'>;',
+  },
+  {
+    name: 'AttemptId',
+    declaration: 'export type AttemptId = Branded<\'AttemptId\'>;',
   },
   {
     name: 'AuthorizationEntry',
@@ -6801,7 +6918,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmConfigurableProvider',
-    declaration: 'export interface LlmConfigurableProvider {\n    provider: string;\n    displayName: string;\n    settingsNs: string;\n    settingsPath: readonly string[];\n    declared?: boolean;\n    defaultBaseURL?: string;\n    baseURLEnv?: readonly string[];\n    nativeAuth?: LlmNativeAuth;\n    error?: string;\n}',
+    declaration: 'export interface LlmConfigurableProvider {\n    provider: string;\n    displayName: string;\n    catalogProvider?: string;\n    accountCapable?: boolean;\n    settingsNs: string;\n    settingsPath: readonly string[];\n    declared?: boolean;\n    defaultBaseURL?: string;\n    baseURLEnv?: readonly string[];\n    nativeAuth?: LlmNativeAuth;\n    error?: string;\n}',
   },
   {
     name: 'LlmDiscoveredModel',
@@ -7118,6 +7235,38 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModDefinition',
     declaration: 'export interface ModDefinition {\n    readonly name: string;\n    readonly version?: string;\n    readonly root?: string;\n    readonly options?: PluginOptions;\n    readonly register: ModRegister;\n}',
+  },
+  {
+    name: 'ModelAccountAttemptPhase',
+    declaration: 'export type ModelAccountAttemptPhase = \'starting\' | \'waiting\' | \'finishing\' | \'succeeded\' | \'failed\' | \'cancelled\';',
+  },
+  {
+    name: 'ModelAccountAttemptView',
+    declaration: 'export interface ModelAccountAttemptView {\n    readonly attemptId: AttemptId;\n    readonly accountRef: AccountRef;\n    readonly catalogProvider: string;\n    readonly phase: ModelAccountAttemptPhase;\n    readonly notices: readonly ModelAccountNotice[];\n    readonly prompt?: ModelAccountPrompt;\n    readonly error?: {\n        readonly code: string;\n        readonly message: string;\n    };\n}',
+  },
+  {
+    name: 'ModelAccountNotice',
+    declaration: 'export interface ModelAccountNotice {\n    readonly message: string;\n    readonly url?: string;\n    readonly code?: string;\n}',
+  },
+  {
+    name: 'ModelAccountPrompt',
+    declaration: 'export interface ModelAccountPrompt {\n    readonly id: PromptId;\n    readonly kind: \'text\' | \'secret\' | \'select\';\n    readonly message: string;\n    readonly placeholder?: string;\n    readonly options?: readonly ModelAccountPromptOption[];\n}',
+  },
+  {
+    name: 'ModelAccountPromptOption',
+    declaration: 'export interface ModelAccountPromptOption {\n    readonly id: string;\n    readonly label: string;\n}',
+  },
+  {
+    name: 'ModelAccountStartLoginRequest',
+    declaration: 'export interface ModelAccountStartLoginRequest {\n    readonly catalogProvider: string;\n    readonly accountRef?: AccountRef;\n    readonly method?: string;\n}',
+  },
+  {
+    name: 'ModelAccountStatus',
+    declaration: 'export type ModelAccountStatus = \'authorized\' | \'expired\' | \'missing\';',
+  },
+  {
+    name: 'ModelAccountView',
+    declaration: 'export interface ModelAccountView {\n    readonly accountRef: AccountRef;\n    readonly catalogProvider: string;\n    readonly displayLabel: string;\n    readonly status: ModelAccountStatus;\n    readonly expiresAt?: number;\n    readonly canRefresh?: boolean;\n    readonly routeId: string;\n    readonly boundRoutes: readonly string[];\n    readonly attemptId?: AttemptId;\n}',
   },
   {
     name: 'ModelCatalog',
@@ -7538,6 +7687,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PromptFileBinding',
     declaration: 'export interface PromptFileBinding extends Disposable {\n    commit(): void;\n}',
+  },
+  {
+    name: 'PromptId',
+    declaration: 'export type PromptId = Branded<\'PromptId\'>;',
   },
   {
     name: 'PromptOrigin',

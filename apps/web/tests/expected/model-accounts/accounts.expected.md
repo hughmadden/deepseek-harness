@@ -1,0 +1,14 @@
+- region "ChatGPT accounts":
+  - text: ChatGPT accounts Sign in with ChatGPT to use Codex models. Each account becomes its own model route; a route never switches accounts.
+  - list:
+    - listitem:
+      - text: a***@example.com Signed in
+      - paragraph: "Routes: {{route2}}"
+      - button "Re-authenticate"
+      - button "Sign out"
+    - listitem:
+      - text: b***@example.com Signed in
+      - paragraph: "Routes: {{route1}}"
+      - button "Re-authenticate"
+      - button "Sign out"
+  - button "Add account"

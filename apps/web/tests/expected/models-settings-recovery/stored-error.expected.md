@@ -9,6 +9,14 @@
   - button "关闭"
   - heading "模型" [level=2]
   - paragraph: 填入各提供商的 API 密钥即可使用其模型。
+  - region "ChatGPT 账号":
+    - text: ChatGPT 账号 使用 ChatGPT 登录即可使用 Codex 模型。每个账号会成为独立的模型路由；路由不会切换账号。
+    - list:
+      - listitem:
+        - text: OpenAI Codex (legacy) 已退出
+        - paragraph: 尚无模型路由使用此账号。
+        - button "登录"
+    - button "添加账号"
   - list:
     - listitem:
       - text: openrouter

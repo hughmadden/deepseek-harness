@@ -31,6 +31,8 @@ kind: "package-reference"
 
 `settings.openSettingsDocument()` 准备提供方持有的文档，并用原生文本编辑器打开；该方法不接受浏览器提供的文件系统目标。
 
+`modelAccounts` 是已挂载 pi-ai 适配器的脱敏账户界面：`list` 与 `watch` 报告掩码后的账户，`startLogin`/`watchAttempt`/`answerPrompt`/`cancelLogin` 驱动一次原生登录尝试，`logout` 移除所选账户存储的凭据但保留其身份墓碑。账户引用、尝试 ID 与提问 ID 是带品牌的线上身份，在此边界解析；每次拒绝都携带固定的 Host 撰写错误码与消息，绝不转发上游提供方或凭据存储的消息或原因，因为它们可能引用导致失败的凭据载荷。任何方法都不返回令牌、授权载荷或凭据记录。当组合未加载账户服务时，调用返回 `model-account/unavailable`。
+
 -----
 
 <a id="configuration"></a>
@@ -57,6 +59,8 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 
 - 批量上限固定为 64 个引用，不是可按部署配置的字段。
+- `modelAccounts` 的拒绝消息是固定文案，而非提供方文本：提供方自身的失败文本可能携带凭据材料，因此页面按错误码分支并显示固定消息。
+- 账户视图从 pi-ai 适配器的浏览器安全类型重新导出；本包不重新解释它们。
 
 <a id="dev-note"></a>
 ### 开发备注
