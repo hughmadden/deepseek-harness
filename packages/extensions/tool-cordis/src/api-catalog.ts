@@ -362,6 +362,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'agentStepExecutor',
+    summary: 'Per-Agent step executor supplied by an Agent preset\'s isolated composition.',
+    description: 'Per-Agent step executor supplied by an Agent preset\'s isolated composition. The loop keeps `turn/start`, `step/start`, `user/message`, `step/end`, `turn/end`, `agent/turn-stopping`, inbox ownership, status, cancellation, and teardown; the executor performs only the step\'s work and appends its own surface settlement. An absent executor preserves the default model loop.',
+    methods: [
+      {
+        signature: 'execute(agent: Agent, input: AgentStepExecutionInput): Promise<AgentStepExecutionOutcome>',
+        description: 'Execute one claimed step to settlement.',
+        parameters: [{ name: 'agent', description: 'the exact Agent whose step is running.' }, { name: 'input', description: 'claimed messages, cancellation, and the loop-owned mid-step claim capability.' }],
+        returns: 'the step outcome; reject with the native failure or cancellation.',
+      },
+    ],
+  },
+  {
     key: 'agentTeams',
     summary: 'Agent Teams service backed by the exact live Lead Session log.',
     description: 'Agent Teams service backed by the exact live Lead Session log.',
@@ -2175,6 +2188,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'nativeExecutionContext',
+    summary: 'Contributions a native-runtime business plugin registers in the same Agent preset group as the executor.',
+    description: 'Contributions a native-runtime business plugin registers in the same Agent preset group as the executor. Every method receives the exact live Agent; the contributor fails closed (`undefined` / `[]`) when it has no authority.',
+    methods: [
+      {
+        signature: 'systemPrompt?(agent: Agent): string | undefined',
+        description: 'Extra native system-prompt text for this exact Agent. Re-sent on resume.',
+        parameters: [{ name: 'agent', description: 'the exact live Agent whose step is starting.' }],
+        returns: 'the appended native system prompt, or undefined for none.',
+      },
+      {
+        signature: 'instructions?(agent: Agent): string | undefined',
+        description: 'MCP server instructions for this exact Agent.',
+        parameters: [{ name: 'agent', description: 'the exact live Agent whose step is starting.' }],
+        returns: 'the MCP initialize instructions, or undefined for none.',
+      },
+      {
+        signature: 'tools?(agent: Agent): readonly NativeToolDescriptor[]',
+        description: 'Tools served over MCP for this exact Agent.',
+        parameters: [{ name: 'agent', description: 'the exact live Agent whose step is starting.' }],
+        returns: 'the tool descriptors bound to this Agent, possibly empty.',
+      },
+    ],
+  },
+  {
     key: 'officeToPdf',
     summary: 'A provider lifetime owns all converters, queued calls, and temporary files.',
     description: 'A provider lifetime owns all converters, queued calls, and temporary files.',
@@ -3867,6 +3905,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'teamNativeLeadTools',
+    summary: 'Host-owned Lead-only native Team tools contributed by the plugin that owns backend-alias dispatch.',
+    description: 'Host-owned Lead-only native Team tools contributed by the plugin that owns backend-alias dispatch.\n\nThe capability is potentially unmounted: consumers read it with `ctx.get(\'teamNativeLeadTools\')` and treat absence as "no Lead-only native tools". The provider owns the plain object and fences retained handlers to its exact generation identity, so unloading or replacing the provider revokes descriptors from an earlier generation.',
+    methods: [
+      {
+        signature: 'forAgent(agent: Agent): readonly TeamNativeTool[]',
+        description: 'Project the Lead-only tools for one exact live Agent.',
+        parameters: [{ name: 'agent', description: 'exact live Agent whose Team role selects the tool subset.' }],
+        returns: 'the Lead-only tools, or empty when the Agent is not a live Lead.',
+      },
+    ],
+  },
+  {
     key: 'terminalController',
     summary: 'Typed Remote control of transient Session-owned terminal processes.',
     description: 'Typed Remote control of transient Session-owned terminal processes.',
@@ -5549,6 +5600,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AgentStatus = \'idle\' | \'running\';',
   },
   {
+    name: 'AgentStepExecutionInput',
+    declaration: 'export interface AgentStepExecutionInput {\n    readonly turn: number;\n    readonly step: number;\n    readonly messages: readonly UserMessage[];\n    readonly signal: AbortSignal;\n    claimNextStep(): ClaimedNextStep;\n    onNextStep(listener: () => void): () => void;\n}',
+  },
+  {
+    name: 'AgentStepExecutionOutcome',
+    declaration: 'export type AgentStepExecutionOutcome = {\n    readonly kind: \'completed\';\n} | {\n    readonly kind: \'max-tokens\';\n};',
+  },
+  {
     name: 'AnalyticsPreset',
     declaration: 'export type AnalyticsPreset = \'creator\' | \'ptc\' | \'minimal\' | \'standard\';',
   },
@@ -5823,6 +5882,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CheckState',
     declaration: 'export type CheckState = \'pending\' | \'success\' | \'failure\' | \'neutral\' | \'skipped\' | \'cancelled\';',
+  },
+  {
+    name: 'ClaimedNextStep',
+    declaration: 'export interface ClaimedNextStep {\n    readonly messages: readonly UserMessage[];\n}',
   },
   {
     name: 'ClaimOutcome',
@@ -7331,6 +7394,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NativeFileApplication',
     declaration: 'export interface NativeFileApplication {\n    readonly id: string;\n    readonly name: string;\n    readonly default: boolean;\n    readonly icon: string | null;\n}',
+  },
+  {
+    name: 'NativeToolContent',
+    declaration: 'export type NativeToolContent = {\n    readonly type: \'text\';\n    readonly text: string;\n};',
+  },
+  {
+    name: 'NativeToolDescriptor',
+    declaration: 'export interface NativeToolDescriptor {\n    readonly name: string;\n    readonly description: string;\n    readonly inputSchema: Readonly<Record<string, unknown>>;\n    readonly annotations?: {\n        readonly title?: string;\n        readonly readOnlyHint?: boolean;\n        readonly destructiveHint?: boolean;\n        readonly idempotentHint?: boolean;\n        readonly openWorldHint?: boolean;\n    };\n    handler(input: Readonly<Record<string, unknown>>, context: {\n        readonly signal: AbortSignal;\n    }): Promise<string | {\n        readonly content: readonly NativeToolContent[];\n        readonly isError?: boolean;\n    }>;\n}',
   },
   {
     name: 'NotFutureError',
@@ -8989,8 +9060,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SkillViewOptions extends SkillLookupOptions {\n    readonly scope?: ScopeKey | undefined;\n}',
   },
   {
+    name: 'SpawnAgentOptions',
+    declaration: 'export interface SpawnAgentOptions {\n    readonly provider?: string;\n    readonly model?: string;\n    readonly reasoningEffort?: string;\n    readonly maxTokens?: number;\n}',
+  },
+  {
     name: 'SpawnTeammateRequest',
-    declaration: 'export interface SpawnTeammateRequest {\n    readonly name: string;\n    readonly description: string;\n    readonly prompt: ContentBlock[];\n    readonly context: \'fresh\' | \'fork\';\n    readonly provider: string;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface SpawnTeammateRequest {\n    readonly name: string;\n    readonly description: string;\n    readonly prompt: ContentBlock[];\n    readonly context: \'fresh\' | \'fork\';\n    readonly provider: string;\n    readonly agentPreset?: string;\n    readonly agentOptions?: SpawnAgentOptions;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'SpawnTeammateResult',
@@ -9166,7 +9241,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentProvider',
-    declaration: 'export interface SubagentProvider {\n    readonly name: string;\n    readonly capabilities: SubagentCapabilities;\n    readonly inheritsParentContext: boolean;\n    readonly agentRouteDefaults?: Readonly<{\n        provider: string;\n        model: string;\n    }>;\n    start?(request: ResolvedSubagentStartRequest): Promise<SubagentRun>;\n    prepareContinuable?(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>;\n}',
+    declaration: 'export interface SubagentProvider {\n    readonly name: string;\n    readonly capabilities: SubagentCapabilities;\n    readonly inheritsParentContext: boolean;\n    readonly agentRouteDefaults?: Readonly<{\n        provider: string;\n        model: string;\n    }>;\n    readonly inheritsParentAgentRoute?: boolean;\n    readonly requiresAgentStepExecutor?: boolean;\n    start?(request: ResolvedSubagentStartRequest): Promise<SubagentRun>;\n    prepareContinuable?(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>;\n}',
   },
   {
     name: 'SubagentResult',
@@ -9331,6 +9406,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TeamMemberView',
     declaration: 'export interface TeamMemberView {\n    readonly id: SessionId;\n    readonly name: string;\n    readonly role: \'lead\' | \'teammate\';\n    readonly status: \'running\' | \'inactive\' | \'provisioning\' | \'failed\';\n    readonly description?: string;\n    readonly provider?: string;\n    readonly context?: \'fresh\' | \'fork\';\n    readonly model?: string;\n    readonly diagnostics: string[];\n}',
+  },
+  {
+    name: 'TeamNativeTool',
+    declaration: 'export interface TeamNativeTool {\n    readonly name: string;\n    readonly description: string;\n    readonly inputSchema: Readonly<Record<string, unknown>>;\n    handler(input: Readonly<Record<string, unknown>>, context: {\n        readonly signal: AbortSignal;\n    }): Promise<string>;\n}',
   },
   {
     name: 'TeamTaskAction',

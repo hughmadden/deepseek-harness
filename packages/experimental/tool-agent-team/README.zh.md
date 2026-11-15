@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包让模型创建具名 teammate、向它们发送消息、查看可用状态、等待进展、中断卡住的工作，并通过共享任务板协调。每个团队成员都会获得相同的九个工具，以及在共享工作区协调的指引。它会取代同名的旧版 subagent 控件，因此同时需要两者的组合必须禁用旧定义。本包以实验性名称公开发布，但不提供稳定性保证。
+本包让模型创建具名 teammate、向它们发送消息、查看可用状态、等待进展、中断卡住的工作，并通过共享任务板协调。每个团队成员都会获得相同的九个工具，以及在共享工作区协调的指引。宿主机还可以配置具名的 spawn backend；随后 Lead 只需选择一个别名，而不是选择运行时设置。它会取代同名的旧版 subagent 控件，因此同时需要两者的组合必须禁用旧定义。本包以实验性名称公开发布，但不提供稳定性保证。
 
 ## 目录
 
@@ -41,12 +41,34 @@ kind: "package-reference"
   config:
     freshProvider: spawn
     forkProvider: fork
+    backends:
+      claude-native:
+        provider: spawn-native
+        agentPreset: native-claude
+        context: fresh
+        description: Claude CLI through the native executor
 ```
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `freshProvider` | `spawn` | 启动 fresh teammate 的提供方 |
 | `forkProvider` | `fork` | 启动 fork teammate 的提供方 |
+| `backends` | `{}` | 以模型侧别名为键的宿主机配置 teammate backend |
+
+### 配置的 teammate backend
+
+一个 backend 别名指定一个已注册的 subagent 提供方，以及可选的 child 组合。只要存在至少一个别名，`spawn_teammate` 就会获得可选的 `backend` 枚举；省略它则保持上文的 `freshProvider`/`forkProvider` 行为。
+
+| 别名字段 | 必填 | 含义 |
+|---|---|---|
+| `provider` | 是 | 启动 teammate 的已注册 `ctx.subagents` 提供方 |
+| `agentPreset` | 否 | 为 child 选择的 Agent Preset，替代 Lead 的组合 |
+| `context` | 否 | 该别名启动的上下文；显式冲突的请求会被拒绝，而不是被静默覆盖 |
+| `description` | 否 | 在工具 backend 指引中展示的宿主机描述 |
+| `agentOptions.provider` / `.model` | 成对 | 绑定到真实已注册 DSH provider/model 的 route |
+| `agentOptions.reasoningEffort` / `.maxTokens` | 否 | route 的 effort 与输出 token 覆盖值 |
+
+别名集合是宿主机配置，而非模型输入：模型只能选择别名，因此可执行文件路径、配置目录、账户或凭证都无法通过工具选择。未知配置字段会让插件加载失败，而不是被忽略。原生执行器 backend 指定其提供方（例如 `spawn-native`）与 preset，并让 `agentOptions` 保持未绑定，因为该运行时拥有自己的原生会话 route；把 `agentOptions` 绑定到声明无 route 能力的提供方会让创建明确失败。提供方、preset 与 route 能力会通过所属 subagent 服务在每次创建时重新检查。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-experimental-tool-agent-team)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
@@ -56,7 +78,7 @@ kind: "package-reference"
 
 九个工具分为四类能力：
 
-- **创建 teammate**——`spawn_teammate` 接收名字、描述与初始任务；只有 Lead 可以调用它。
+- **创建 teammate**——`spawn_teammate` 接收名字、描述、初始任务，以及宿主机配置别名时可选 teammate `backend`；只有 Lead 可以调用它。
 - **发送消息**——`send_message` 在最近的步骤边界对运行中的成员进行 steering（中途引导）、启动或恢复非活动成员。
 - **查看与等待**——`list_agents` 返回各成员的 `target` 与可用状态；`wait_agent` 等待下一次团队变化；`interrupt_agent` 停止 teammate 的当前轮次（仅限 Lead）。
 - **管理任务板**——`team_task_create`、`team_task_list`、`team_task_get` 与 `team_task_update` 添加、浏览、读取与更新共享任务。
@@ -92,10 +114,15 @@ kind: "package-reference"
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：配置、固定策略文本与九个 scoped 工具注册 |
+| [`src/backends.ts`](src/backends.ts) | backend 别名校验、上下文解析、提供方能力检查与模型侧指引 |
 
 ### 策略与工具
 
-member scope 上的一个 `team:policy` 段落说明共享的协作规则；固定文本与九个工具注册都声明在 [`src/index.ts`](src/index.ts)。九个工具 schema 注册在发布时被识别为 Team member 的 scope 中。与旧全局 continuable-subagent 控件同名的 scoped 注册只会为团队成员覆盖这些全局控件。
+member scope 上的一个 `team:policy` 段落说明共享的协作规则；固定文本与九个工具注册都声明在 [`src/index.ts`](src/index.ts)。九个工具 schema 注册在发布时被识别为 Team member 的 scope 中。与旧全局 continuable-subagent 控件同名的 scoped 注册只会为团队成员覆盖这些全局控件。本插件还提供可选的 `teamNativeLeadTools` 贡献：原生 Lead 会在公共 peer 工具之外获得 `spawn_teammate` 与 `interrupt_agent`，沿用相同的 backend 别名分发与 schema；原生 teammate 绝不会获得它们。
+
+### backend 解析
+
+`resolveConfig()` 在插件加载时校验别名形状，拒绝未知字段，以免放错位置的可执行文件或凭证设置被静默忽略，并分离出配置的 route。每次创建都会解析别名，对请求的与配置的上下文取交集（`args.context ?? alias.context ?? 'fresh'`）并拒绝矛盾，然后要求 subagent 服务以别名提供方、preset 与绑定 route 启动 child。提供方注册与能力检查在该次创建时运行，因此在本插件之后挂载的提供方仍会被采用，而不可用的别名会明确失败。
 
 ### 按作用域注册与拆除
 
@@ -143,6 +170,7 @@ provider／model、共享 system 策略和工具 schema 相同时，fork 保留�
 - **提示词策略只负责协调，不负责 confinement**——它无法阻止 Bash 或外部进程写入重叠文件。
 - **没有 Web 控制功能**——浏览器 roster 与任务板呈现不属于该运行时包。
 - **实验原型，无稳定性承诺**——本包公开发布，但孵化期间 schema 仍可自由变更。
+- **别名是静态宿主机配置**——更改别名集合会改变创建 schema，且本包只在创建时校验能力可用性；它无法让提供方、preset 或 route 凭空存在。
 
 <a id="dev-note"></a>
 ### 开发备注

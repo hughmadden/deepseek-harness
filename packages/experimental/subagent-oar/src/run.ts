@@ -115,7 +115,10 @@ async function disposeSession(session: Session, spec: OarRunSpec): Promise<void>
   }
 }
 
-function completedTurn(outcome: TurnOutcome, output: readonly ContentBlock[]): SubagentResult {
+/** A native runtime handled the input without a model turn (not success). */
+type HandledOutcome = { readonly kind: 'handled' }
+
+function completedTurn(outcome: TurnOutcome | HandledOutcome, output: readonly ContentBlock[]): SubagentResult {
   switch (outcome.kind) {
     case 'completed':
       return { output, stopReason: 'completed' }
@@ -127,7 +130,13 @@ function completedTurn(outcome: TurnOutcome, output: readonly ContentBlock[]): S
         stopReason: 'error',
         diagnostic: new OarFailure('turn', outcome.failure).message,
       }
-    /* v8 ignore next -- OAR supplies the closed TurnOutcome union; native parsing belongs to its adapters. */
+    case 'handled':
+      return {
+        output,
+        stopReason: 'error',
+        diagnostic: 'OAR reported a natively handled input without a model turn; the task did not run.',
+      }
+    /* v8 ignore next -- OAR supplies the closed outcome union; native parsing belongs to its adapters. */
     default: return assertNever(outcome)
   }
 }

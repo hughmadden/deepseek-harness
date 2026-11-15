@@ -78,6 +78,8 @@ const handle = await ctx.agents.create({
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+若绑定 Agent 的 preset 提供 `agentStepExecutor`，`preStep` 会领取 inbox 并返回外部步骤，而不是组装模型请求。循环跳过模型选择、工具解析、提示词组装、运行时上下文与 `agent/pre-step`，调用执行器，并记录 `step/start`、已领取的 `user/message` 准入、执行器的 assistant 结算、`step/end` 与轮次结果。执行器可在步骤期间调用循环拥有的 `claimNextStep()`；循环持久地 splice next-step inbox，把每个已领取消息作为 `user/message` surface 节点追加，并在返回前发出 `agent/inbox/claimed`。没有执行器时默认模型路径保持不变。
+
 
 <details>
 <summary>实现细节——点击展开</summary>

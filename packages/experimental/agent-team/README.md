@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-experimental-agent-team` gives one session a Lead, named teammates, direct messages, and a durable shared task board. Sends use each target Agent’s inbox and can cold-resume stored teammates. Team retains roster and task state; message persistence follows the target Agent’s normal policy. Mount `dsh-experimental-tool-agent-team` for model tools. The package is experimental and requires durable session storage.
+`dsh-experimental-agent-team` gives one session a Lead, named teammates, direct messages, and a durable shared task board. Sends use each target Agent’s inbox and can cold-resume stored teammates. Team retains roster and task state; message persistence follows the target Agent’s normal policy. Mount `dsh-experimental-tool-agent-team` for model tools. Native agent runtimes receive the same member operations over MCP through the [`./native-tools`](#native-agent-runtime-bridge) projection, which binds one exact live Agent and serves no Team tool to a non-member. The package is experimental and requires durable session storage.
 
 ## Table of Contents
 
@@ -118,12 +118,13 @@ The [Agent Teams Agent Note](../../../.agents/notes/implemented/feature/2026-08-
 | [`src/journal.ts`](src/journal.ts) | Serialized Lead-log transactions and commit notification |
 | [`src/projection.ts`](src/projection.ts) | Strict replay projection that decodes and validates Team events and publishes the `agentTeam` client view |
 | [`src/task-view.ts`](src/task-view.ts) | Pure task readiness, owner-name, and write-overlap derivation shared by the task board and the client view |
+| [`src/native-tools.ts`](src/native-tools.ts) | MCP-shaped Team tool projection and role-scoped identity text for native agent runtimes |
 | [`src/activity.ts`](src/activity.ts) | One-shot change waiters and disposal release |
 | [`src/lifecycle.ts`](src/lifecycle.ts) | Shared admission cutoff and bounded settlement |
 
 ### Team identity and roster
 
-Every ordinary runtime root is the implicit Lead of a Team whose `TeamId` equals its `SessionId`; there is no creation event, and durable Team state begins with the first member or task record. `spawnTeammate()` first appends and flushes a `provisioning` member record, then asks the configured provider to create the reserved child; a provider failure appends a durable `failed` member. A fresh child starts with no Lead history; a fork child captures the Lead's completed-turn prefix once. Recovery reconciles an unterminated provisioning record against the child's independently persisted Session: a matching direct-parent and continuable descriptor plus a recorded initial user message produces `active`, and anything else produces `failed`. If recovery wins a same-process race, the creator accepts the terminal state or reports `TEAM_PROVISIONING_CONFLICT` and drains the child. Names are reserved by the first provisioning record and never reused.
+Every ordinary runtime root is the implicit Lead of a Team whose `TeamId` equals its `SessionId`; there is no creation event, and durable Team state begins with the first member or task record. `spawnTeammate()` first appends and flushes a `provisioning` member record, then asks the configured provider to create the reserved child; a provider failure appends a durable `failed` member. A fresh child starts with no Lead history; a fork child captures the Lead's completed-turn prefix once. Recovery reconciles an unterminated provisioning record against the child's independently persisted Session: a matching direct-parent and continuable descriptor plus a recorded initial user message produces `active`, and anything else produces `failed`. If recovery wins a same-process race, the creator accepts the terminal state or reports `TEAM_PROVISIONING_CONFLICT` and drains the child. Names are reserved by the first provisioning record and never reused. `spawnTeammate()` also forwards an optional `agentPreset` and `agentOptions`: a host can select an independent child composition or a bound Agent route. The provider's declared capabilities decide whether the child accepts them, and the subagent service fails the creation loudly when they are unsupported.
 
 ### Direct messages and historical compatibility
 
@@ -138,6 +139,14 @@ Tasks are complete versioned snapshots; every mutation carries `expectedRevision
 ### Waiting and interruption
 
 `waitForChange()` waits for one roster, task, message-acceptance, or live-status edge that occurs after registration, from ten seconds through one hour, and reports only whether it timed out; runtime disposal releases current waits. Cancellation preserves an Error reason or reports a non-Error reason through `TEAM_WAIT_ABORTED`. `interrupt()` is Lead-only and delegates to the continuable-subagent interrupt path, which cancels only a live teammate's current turn with `keepInbox`; it neither releases task ownership nor deletes durable mail.
+
+### Native agent runtime bridge
+
+A native agent runtime executes its own harness process, so it cannot call `ctx.agentTeams` directly. [`src/native-tools.ts`](src/native-tools.ts) projects the Team operations as MCP-shaped descriptors for one exact live Agent: a name, a model-facing description, an object-rooted JSON input schema, and a handler that resolves compact JSON text. A teammate receives `send_message`, `list_agents`, `wait_agent`, and the four task-board tools. A native Lead receives those common peer tools plus the host-contributed `spawn_teammate` and `interrupt_agent` from the plugin that owns backend-alias dispatch, so a native root exercises the same creation and interruption authority as a host Lead; member scopes never receive the Lead-only tools.
+
+The projection is the identity boundary: every handler closes over the exact live Agent and calls the same service method with it, and no input field names a sender, owner, or member. A stale or non-Team Agent receives no tools, and the identity and instruction helpers return undefined, so a misplaced adapter fails closed. Lead and teammate identities receive role-appropriate instruction and system-prompt text that states who may create and interrupt teammates.
+
+A native runtime becomes the Lead only through an AgentPreset-aware application composition: the ordinary root Agent must be created or selected under a preset that mounts this adapter beside the executor. The host Session Controller and GUI flow provide that path. The TypeScript SDK JSON-RPC protocol exposes no root preset selection, so SDK subprocess snapshots cover native teammates; native Lead composition is proven through the real-Loader session test. `teamNativeInstructions()` supplies MCP initialize guidance, and `teamNativeSystemPrompt()` supplies the exact member identity and Lead address. MCP transport and projection lifetime belong to the native executor: it builds one projection per activation and drops it when the Agent or native session is disposed, while a retained handler keeps failing closed through the Team service's live-Agent checks.
 
 ### Durability model
 
@@ -205,6 +214,9 @@ These limits describe what a team cannot do yet or what needs special operationa
 - **Flat immutable roster** — only the Lead creates direct teammates; there is no nested Team, rename, deletion, or name reuse.
 - **No automatic ownership release** — inactivity, interruption, process exit, and failed work do not release a task owner.
 - **No send retry guarantee** — Team does not retain or deduplicate new attempts; concurrent processes over one Team are unsupported. Historical queued messages that never reached their target are not delivered.
+- **Native bridge needs an executor transport** — the package projects teammate Team tools but serves no MCP server; a native integration must mount the descriptor adapter and own launching, credentials, disposal, and projection lifetime of the native process.
+- **Native Lead tools need the host tool plugin** — the native bridge alone projects the common peer tools; `spawn_teammate` and `interrupt_agent` appear only when `tool-agent-team` contributes them, and member scopes never receive them.
+- **No SDK root-preset selection** — the TypeScript SDK JSON-RPC protocol cannot select a root Agent preset, so a native Lead requires the AgentPreset-aware Session Controller/GUI composition rather than an SDK session; SDK snapshot coverage is therefore teammate-only.
 
 <a id="dev-note"></a>
 ### Dev Note

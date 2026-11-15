@@ -83,6 +83,8 @@ await handle.agent.whenIdle()
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+本包还定义作用域内的每 Agent 步骤执行器扩展：[`src/execution.ts`](src/execution.ts) 中的 `AgentStepExecutor`、`AgentStepExecutionInput`、`ClaimedNextStep` 与 `AgentStepExecutionOutcome`。preset 作用域内的 `agentStepExecutor` 在 DSH 模型循环之外执行一个已领取步骤，而本包的 Agent 约定仍负责身份、持久 inbox、状态、取消与拆除；循环通过 preset registry 解析它，绝不从宿主 realm 解析。
+
 
 <details>
 <summary>实现细节——点击展开</summary>

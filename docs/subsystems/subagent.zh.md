@@ -315,7 +315,7 @@ interface SubagentRun {
 
 ## 提供方约定：SubagentProvider
 
-`SubagentManager` 统一管理启动、消息准入与执行生命周期。Spawn 与 Fork 提供用于本地 Agent 的独立创建输入。Codex、Claude Code、ACP 和 DSH SDK 提供一个执行句柄，不增加多轮能力。每条 activation 都是直接持有 AgentHandle 或 SubagentRun 的执行期记录。外部完成由句柄的 result promise 确定；inbox 与空闲准入仅属于本地执行。两条路径共用准入、容量、父子所有权、取消和释放机制。[包参考](../../packages/subagent/subagent/README.zh.md)说明组合与部署要求。
+`SubagentManager` 统一管理启动、消息准入与执行生命周期。Spawn 与 Fork 提供用于本地 Agent 的独立创建输入。Codex、Claude Code、ACP 和 DSH SDK 提供一个执行句柄，不增加多轮能力。每条 activation 都是直接持有 AgentHandle 或 SubagentRun 的执行期记录。外部完成由句柄的 result promise 确定；inbox 与空闲准入仅属于本地执行。两条路径共用准入、容量、父子所有权、取消和释放机制。子执行不经过 DSH 模型循环的提供方设置 `inheritsParentAgentRoute: false` 且声明 `capabilities.agentOptions: false`；要求 preset 步骤执行器的提供方设置 `requiresAgentStepExecutor: true`，若所选 preset 未挂载执行器，子创建会以 `EXECUTOR_UNAVAILABLE` 失败。[包参考](../../packages/subagent/subagent/README.zh.md)说明组合与部署要求。
 
 ```ts type-equiv
 /**
@@ -344,6 +344,22 @@ interface SubagentProvider {
    * is detached immutable data and requires `agentOptions` support.
    */
   readonly agentRouteDefaults?: Readonly<{ provider: string; model: string }>
+  /**
+   * Whether a local child inherits the parent Agent's provider, model, and
+   * reasoning-effort route. Defaults to true. A provider whose children execute
+   * outside the DSH model loop sets false; it must also declare
+   * `capabilities.agentOptions: false` so a caller cannot request a route, and
+   * its persisted children carry no route across cold resume.
+   */
+  readonly inheritsParentAgentRoute?: boolean
+  /**
+   * Whether every local child requires the Agent preset's step executor
+   * (`agentStepExecutor`) to be mounted before its first prompt is admitted.
+   * The continuation manager validates the child's preset scope during setup
+   * and fails the start visibly when the executor is unavailable, so a native
+   * child can never fall back to the default model loop.
+   */
+  readonly requiresAgentStepExecutor?: boolean
   /**
    * Establish one external execution and return its owned handle.
    * The service has already validated that every requested start-time
@@ -401,6 +417,39 @@ type SubagentDescendantListEntry = SubagentListEntry & {
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxnativeexecutioncontext--nativeexecutioncontext"></a>
+
+### `ctx.nativeExecutionContext` — `NativeExecutionContext`
+
+Contributions a native-runtime business plugin registers in the same Agent preset group as the executor. Every method receives the exact live Agent; the contributor fails closed (`undefined` / `[]`) when it has no authority.
+
+```ts cordis-catalog
+/**
+ * Extra native system-prompt text for this exact Agent. Re-sent on resume.
+ * @param agent - the exact live Agent whose step is starting.
+ * @returns the appended native system prompt, or undefined for none.
+ */
+systemPrompt?(agent: Agent): string | undefined
+
+/**
+ * MCP server instructions for this exact Agent.
+ * @param agent - the exact live Agent whose step is starting.
+ * @returns the MCP initialize instructions, or undefined for none.
+ */
+instructions?(agent: Agent): string | undefined
+
+/**
+ * Tools served over MCP for this exact Agent.
+ * @param agent - the exact live Agent whose step is starting.
+ * @returns the tool descriptors bound to this Agent, possibly empty.
+ */
+tools?(agent: Agent): readonly NativeToolDescriptor[]
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/experimental/subagent-oar/src/execution.ts`](../../packages/experimental/subagent-oar/src/execution.ts)
 
 <a id="ctxsubagentmodelselection--subagentmodelselectionconfig"></a>
 

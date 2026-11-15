@@ -87,20 +87,24 @@ export function parentAgentOptionsForDelegation(parent: Agent): AgentOptions {
 /**
  * Resolve the child's `AgentOptions`: the parent's provider/model,
  * reasoning-effort, and maxTokens values unless the request overrides them,
- * stamped with the child's own delegation depth. Changing the route without
- * naming an effort clears the parent's route-owned effort so the selected
- * model resolves its own default.
+ * stamped with the child's own delegation depth. A provider whose children
+ * execute outside the DSH model loop declares `inheritsParentAgentRoute: false`
+ * and contributes no inherited route, so the child has no DSH model to fall
+ * back to. Changing the route without naming an effort clears the parent's
+ * route-owned effort so the selected model resolves its own default.
  * @param parent - the delegating parent whose route the child inherits.
  * @param requested - per-child overrides, if any.
  * @param childDepth - the resolved delegation depth to stamp.
+ * @param inheritsParentAgentRoute - whether the provider inherits the parent route (default true).
  * @returns the resolved options for `ctx.agents.create()`.
  */
 export function resolveChildAgentOptions(
   parent: Agent,
   requested: AgentOptions | undefined,
   childDepth: number,
+  inheritsParentAgentRoute = true,
 ): AgentOptions {
-  const parentOptions = parentAgentOptionsForDelegation(parent)
+  const parentOptions: AgentOptions = inheritsParentAgentRoute ? parentAgentOptionsForDelegation(parent) : {}
   const parentProvider = parentOptions.provider
   const parentModel = parentOptions.model
   const parentReasoningEffort = parentOptions.reasoningEffort

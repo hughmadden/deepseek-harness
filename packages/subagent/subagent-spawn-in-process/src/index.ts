@@ -19,33 +19,58 @@ export const name = 'subagent-spawn-in-process'
 // and adding it here would unnecessarily change this provider's apply timing.
 export const inject = ['subagents']
 
-/** Config: the registry name to register the provider under. */
+/** Config: the registry name and the child execution contract for this instance. */
 export interface Config {
   /** Provider name on `ctx.subagents` (default `spawn`). */
   providerName: string
+  /**
+   * Whether a child inherits the parent's DSH provider/model route. Defaults
+   * to true. A native-execution child sets false and receives its execution
+   * from its Agent preset; it then accepts no `agentOptions`.
+   */
+  inheritsParentAgentRoute?: boolean
+  /**
+   * Whether every child requires its Agent preset to mount an
+   * `agentStepExecutor` before the initial prompt is admitted. Defaults to
+   * false. A provider that sets true also refuses structured output, which the
+   * native step executor cannot satisfy.
+   */
+  requiresAgentStepExecutor?: boolean
 }
 
 export const Config: z<Config> = z.object({
   providerName: z.string().default('spawn'),
+  inheritsParentAgentRoute: z.boolean().default(true),
+  requiresAgentStepExecutor: z.boolean().default(false),
 })
 
 /**
- * The spawn provider. Supports every start-time capability: `depthLimit` (it
- * constructs the child, so it can enforce a recursion cap), `outputSchema`
- * (the scoped structured runtime), `agentOptions` (merged over the parent
- * route). The selected preset owns persona and tool composition.
+ * The spawn provider. A routable instance supports every start-time
+ * capability: `depthLimit` (it constructs the child, so it can enforce a
+ * recursion cap), `outputSchema` (the scoped structured runtime), and
+ * `agentOptions` (merged over the parent route). A native-execution instance
+ * declares no inherited route and no structured output because its preset's
+ * step executor owns the turn.
  */
 class SpawnInProcessProvider implements SubagentProvider {
-  readonly capabilities: SubagentCapabilities = {
-    agentOptions: true,
-    agentPreset: true,
-    outputSchema: true,
-    depthLimit: true,
-  }
-  // Context contract: a spawned child starts fresh — it never sees the parent conversation.
+  readonly capabilities: SubagentCapabilities
+  /** Context contract: a spawned child starts fresh — it never sees the parent conversation. */
   readonly inheritsParentContext = false
+  readonly inheritsParentAgentRoute: boolean
+  readonly requiresAgentStepExecutor: boolean
 
-  constructor(readonly name: string) {}
+  constructor(readonly name: string, config: Omit<Config, 'providerName'>) {
+    const inheritsParentAgentRoute = config.inheritsParentAgentRoute ?? true
+    const requiresAgentStepExecutor = config.requiresAgentStepExecutor ?? false
+    this.inheritsParentAgentRoute = inheritsParentAgentRoute
+    this.requiresAgentStepExecutor = requiresAgentStepExecutor
+    this.capabilities = {
+      agentOptions: inheritsParentAgentRoute,
+      agentPreset: true,
+      outputSchema: !requiresAgentStepExecutor,
+      depthLimit: true,
+    }
+  }
 
   prepareContinuable(): Promise<ContinuableCreateSpec> {
     // A spawned child starts fresh, so it contributes no seed; the continuation
@@ -55,5 +80,8 @@ class SpawnInProcessProvider implements SubagentProvider {
 }
 
 export function apply(ctx: Context, config: Config): void {
-  ctx.subagents.registerProvider(new SpawnInProcessProvider(config.providerName))
+  ctx.subagents.registerProvider(new SpawnInProcessProvider(config.providerName, {
+    inheritsParentAgentRoute: config.inheritsParentAgentRoute ?? true,
+    requiresAgentStepExecutor: config.requiresAgentStepExecutor ?? false,
+  }))
 }

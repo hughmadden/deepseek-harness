@@ -1,0 +1,47 @@
+# Keyless real-Loader overlay: Agent Teams with one configured backend alias.
+# The default shipped providers remain the fallback for requests without `backend`.
+
+- id: headless-startup
+  disabled: true
+
+- id: headless-runner
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+# The headless sandbox row normally waits for the task-argument provider. This
+# fixture exposes no CLI task, so the overlay removes that injection and pins
+# the same workspace-write policy.
+- id: sandbox-policy
+  inject: []
+  config:
+    mode: workspace-write
+    workspaceRoot: !!js process.cwd()
+
+- id: tool-subagent-control
+  disabled: true
+
+- id: tool-subagent
+  disabled: true
+
+- id: tool-subagent-fork
+  disabled: true
+
+- insert:
+    - id: agent-team
+      name: '@deepseek-ai/dsh-experimental-agent-team'
+      config:
+        maxMembers: 4
+        maxTasks: 32
+
+    - id: tool-agent-team
+      name: '@deepseek-ai/dsh-experimental-tool-agent-team'
+      config:
+        freshProvider: spawn
+        forkProvider: fork
+        backends:
+          claude-native:
+            provider: spawn
+            context: fresh
+            description: fixture native backend

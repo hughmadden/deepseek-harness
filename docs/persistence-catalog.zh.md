@@ -51,6 +51,9 @@
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
 | `event:model/selection` | event | `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc` | [`{ type: "model/selection" }`](#persistence-type-sha256-35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc) |
+| `event:native/agent-binding` | event | `5f4d3eb47a0c4339c3d47c870cc54e6000718507b7b20d1861e170a4f6e4cb5a` | [`{ type: "native/agent-binding" }`](#persistence-type-sha256-5f4d3eb47a0c4339c3d47c870cc54e6000718507b7b20d1861e170a4f6e4cb5a) |
+| `event:native/input-dispatch` | event | `a25ac29295794f25aa4a21277f8c8d2d6eb3c2058683fdfb8d06d6735d90b0fe` | [`{ type: "native/input-dispatch" }`](#persistence-type-sha256-a25ac29295794f25aa4a21277f8c8d2d6eb3c2058683fdfb8d06d6735d90b0fe) |
+| `event:native/system-instruction` | event | `57a9e7a776956325de40a5c3cd5f105811ec333e1bf8b440063cdee71b4b8b27` | [`{ type: "native/system-instruction" }`](#persistence-type-sha256-57a9e7a776956325de40a5c3cd5f105811ec333e1bf8b440063cdee71b4b8b27) |
 | `event:permission/preset` | event | `5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b` | [`{ type: "permission/preset" }`](#persistence-type-sha256-5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b) |
 | `event:plan/mode` | event | `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f` | [`{ type: "plan/mode" }`](#persistence-type-sha256-a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f) |
 | `event:request/context` | event | `37cbc9cf06d494cfe5c67f078af1605eacb8e4c2c853e9e26455b73de0ee7ccf` | [`{ type: "request/context" }`](#persistence-type-sha256-37cbc9cf06d494cfe5c67f078af1605eacb8e4c2c853e9e26455b73de0ee7ccf) |
@@ -704,6 +707,52 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 来源：[`packages/core/agent/src/types.ts:121`](../packages/core/agent/src/types.ts)
 
+### `native/*`
+
+<a id="nativeagent-binding--log-only"></a>
+
+#### `native/agent-binding` — log-only
+
+```ts persistence-catalog
+/**
+ * The durable native instance binding of one OAR-native child Session.
+ * Appended before the session's first native dispatch. Cold resume requires
+ * it and refuses a missing native target instead of opening a new one.
+ */
+'native/agent-binding': NativeAgentBinding
+```
+
+来源：[`packages/experimental/subagent-oar/src/native-events.ts:95`](../packages/experimental/subagent-oar/src/native-events.ts)
+
+<a id="nativeinput-dispatch--log-only"></a>
+
+#### `native/input-dispatch` — log-only
+
+```ts persistence-catalog
+/**
+ * One logical input's native dispatch state. `dispatching` is committed and
+ * flushed before the native write; a restart that observes it without a
+ * later terminal state must surface an ambiguous dispatch, never replay it.
+ */
+'native/input-dispatch': NativeInputDispatch
+```
+
+来源：[`packages/experimental/subagent-oar/src/native-events.ts:101`](../packages/experimental/subagent-oar/src/native-events.ts)
+
+<a id="nativesystem-instruction--log-only"></a>
+
+#### `native/system-instruction` — log-only
+
+```ts persistence-catalog
+/**
+ * The appended native system prompt and MCP instructions the CLI received
+ * for one step. Log-only evidence: the native runtime owns its own context.
+ */
+'native/system-instruction': NativeSystemInstruction
+```
+
+来源：[`packages/experimental/subagent-oar/src/native-events.ts:106`](../packages/experimental/subagent-oar/src/native-events.ts)
+
 ### `permission/*`
 
 <a id="permissionpreset--log-only"></a>
@@ -1017,7 +1066,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 类型：[TeamId](subsystems/agent-team.zh.md) · [TeamMemberSnapshot](subsystems/agent-team.zh.md)
 
-来源：[`packages/experimental/agent-team/src/types.ts:230`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/experimental/agent-team/src/types.ts:255`](../packages/experimental/agent-team/src/types.ts)
 
 <a id="teammessagedelivered--log-only"></a>
 
@@ -1035,7 +1084,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 类型：[TeamId](subsystems/agent-team.zh.md) · [TeamMessageId](subsystems/agent-team.zh.md)
 
-来源：[`packages/experimental/agent-team/src/types.ts:236`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/experimental/agent-team/src/types.ts:261`](../packages/experimental/agent-team/src/types.ts)
 
 <a id="teammessagequeued--log-only"></a>
 
@@ -1048,7 +1097,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 类型：[TeamId](subsystems/agent-team.zh.md) · [TeamMessageSnapshot](subsystems/agent-team.zh.md)
 
-来源：[`packages/experimental/agent-team/src/types.ts:234`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/experimental/agent-team/src/types.ts:259`](../packages/experimental/agent-team/src/types.ts)
 
 <a id="teamtask--log-only"></a>
 
@@ -1061,7 +1110,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 类型：[TeamId](subsystems/agent-team.zh.md) · [TeamTaskSnapshot](subsystems/agent-team.zh.md)
 
-来源：[`packages/experimental/agent-team/src/types.ts:232`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/experimental/agent-team/src/types.ts:257`](../packages/experimental/agent-team/src/types.ts)
 
 ### `todo/*`
 
@@ -1351,6 +1400,14 @@ SHA-256: `1e0b0b66b6f0c53fc72e52289d06b4708d776f1ca9df4c86a22bff621d403cf0`
 
 `"aborted"`
 
+<a id="persistence-type-sha256-e479de5bf00c4f95dbe18327f509d054e41906f3f208c460d7687d2472c52e11"></a>
+
+### `"accepted"`
+
+SHA-256: `e479de5bf00c4f95dbe18327f509d054e41906f3f208c460d7687d2472c52e11`
+
+`"accepted"`
+
 <a id="persistence-type-sha256-05205074b24d8340cfd7995f6cb64779c7f1241490954700115601e264178877"></a>
 
 ### `"action-cards"`
@@ -1422,6 +1479,14 @@ SHA-256: `811229eedcec57979dbadca7dbea832a59f8580cff30cb217fca5e2da16314bd`
 SHA-256: `142c37d302aa22a0a57915b5255939d3ca91c1811ca13fddcf84cf76ea00758a`
 
 `"always"`
+
+<a id="persistence-type-sha256-96f6d2aed167ec80197d74db30b2a6258684345e4fcbcd0f0cd607df5081d85c"></a>
+
+### `"ambiguous"`
+
+SHA-256: `96f6d2aed167ec80197d74db30b2a6258684345e4fcbcd0f0cd607df5081d85c`
+
+`"ambiguous"`
 
 <a id="persistence-type-sha256-85d6d96ff884297410ec0026bdacba835f10e56cbcc5a3b9d670739f4aa0494b"></a>
 
@@ -1574,6 +1639,20 @@ SHA-256: `f789af5ab844827eb5a4f357c0afae1eeed108c6c22d8ca1a56e586b349a7c85`
 SHA-256: `14230f9b8b5797bb7e8c621fa636531cfbde2ffba1ef5f1fd058216ff21952a0`
 
 `"chunk"`
+
+<a id="persistence-type-sha256-318ea9f3c8ee851a3a3d1ffa1a70e8cc303530249a3c852016c1cbe769ce2bb3"></a>
+
+<a id="persistence-type-nativeruntimeid"></a>
+
+<a id="persistence-type-packagesexperimentalsubagent-oarsrcnative-eventstsnativeruntimeid"></a>
+
+### `"claude"`
+
+SHA-256: `318ea9f3c8ee851a3a3d1ffa1a70e8cc303530249a3c852016c1cbe769ce2bb3`
+
+来源：[`packages/experimental/subagent-oar/src/native-events.ts:23`](../packages/experimental/subagent-oar/src/native-events.ts)
+
+`"claude"`
 
 <a id="persistence-type-sha256-aff60ef947c18b012644852bdd0d5bfe72065e061dd563787c76c646b4a10f6b"></a>
 
@@ -1767,6 +1846,14 @@ SHA-256: `26c879bdd130e8b8683a6ce588414fad2244783d6573ca399fa0de184a2b0bb1`
 
 `"dispatch"`
 
+<a id="persistence-type-sha256-de2c40a525759e94c5ca941e8ca1075c5a470db14dcf924d4c2cd9235881c311"></a>
+
+### `"dispatching"`
+
+SHA-256: `de2c40a525759e94c5ca941e8ca1075c5a470db14dcf924d4c2cd9235881c311`
+
+`"dispatching"`
+
 <a id="persistence-type-sha256-b38f206d59bad891fa58c89f97a0036987b3defe7685acbd318fa55eb85f9751"></a>
 
 ### `"disposed"`
@@ -1806,6 +1893,14 @@ SHA-256: `a2be0f0cb59f0d4a06557d45847d1938aced238baa77a6da416e590b8b958553`
 SHA-256: `e42b0f40b5d0b628c6e1c44a8fb9eda0780037a81959e1b93d2dfb47b46b0e87`
 
 `"every"`
+
+<a id="persistence-type-sha256-12cd879e607a021a07a70d119d6877883cb69f11809ee50d0aaa9eddc211dc2a"></a>
+
+### `"exclude"`
+
+SHA-256: `12cd879e607a021a07a70d119d6877883cb69f11809ee50d0aaa9eddc211dc2a`
+
+`"exclude"`
 
 <a id="persistence-type-sha256-fc351843b8ecbd05d739c4ca4fcd4bc7cfad6c0beacbbd48389959bb1bf06cf3"></a>
 
@@ -2021,6 +2116,14 @@ SHA-256: `94c56aeb1564ad735eb773d88636b40761d063efa1610f1308004d32923f5378`
 
 `"in_progress"`
 
+<a id="persistence-type-sha256-d314e4c1b0953958f20f83ae11fac695f3138755b9b05992cf41c4c9593376d3"></a>
+
+### `"include"`
+
+SHA-256: `d314e4c1b0953958f20f83ae11fac695f3138755b9b05992cf41c4c9593376d3`
+
+`"include"`
+
 <a id="persistence-type-sha256-e7ce49f12953583fad217bf80fb9f1463acff2c3e9471a823782661675fb124c"></a>
 
 ### `"initial"`
@@ -2140,6 +2243,30 @@ SHA-256: `9ac52f0f84fec2eb9f71c2937e497d759db5ca0da4836d93a679d113684141f2`
 SHA-256: `1d5f04a03ea75fc8eeece544129eba0f49f0c82046e9c404461920390135c7b2`
 
 `"model/selection"`
+
+<a id="persistence-type-sha256-969a71d6933b9b179cc46c4b7a76b2a5cbd4ecd734b2942ceb9550d179c10c21"></a>
+
+### `"native/agent-binding"`
+
+SHA-256: `969a71d6933b9b179cc46c4b7a76b2a5cbd4ecd734b2942ceb9550d179c10c21`
+
+`"native/agent-binding"`
+
+<a id="persistence-type-sha256-1b06f2cb559a17f0f65c5fcd0eb1473a869b8faeb3c8ae43711bd9e246dc7794"></a>
+
+### `"native/input-dispatch"`
+
+SHA-256: `1b06f2cb559a17f0f65c5fcd0eb1473a869b8faeb3c8ae43711bd9e246dc7794`
+
+`"native/input-dispatch"`
+
+<a id="persistence-type-sha256-b43a5328361f46609a47727da3f7fa670ac37fe4a9490a18c54919485ecbe91f"></a>
+
+### `"native/system-instruction"`
+
+SHA-256: `b43a5328361f46609a47727da3f7fa670ac37fe4a9490a18c54919485ecbe91f`
+
+`"native/system-instruction"`
 
 <a id="persistence-type-sha256-b1f62380f6746fedd629e71065e3583cef83334875b499ac9665c2eb87acfbf5"></a>
 
@@ -4372,6 +4499,91 @@ SHA-256: `f09e5e7acf5ff5ccd193ff2eeec015fa2ff7c29d98bc465f8c3302058d47e29b`
 | `provider` | 必需 | `string` |
 | `reasoningEffort` | 可选 | `string` |
 
+<a id="persistence-type-sha256-30676c6dfcb71cff94c5a01e06c2ec6ad74cd73f00e4a8862a567ea3a0e17034"></a>
+
+<a id="persistence-type-nativeagentbinding"></a>
+
+<a id="persistence-type-packagesexperimentalsubagent-oarsrcnative-eventstsnativeagentbinding"></a>
+
+### `NativeAgentBinding`
+
+SHA-256: `30676c6dfcb71cff94c5a01e06c2ec6ad74cd73f00e4a8862a567ea3a0e17034`
+
+来源：[`packages/experimental/subagent-oar/src/native-events.ts:26`](../packages/experimental/subagent-oar/src/native-events.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `configDir` | 必需 | `string` |
+| `effort` | 可选 | `string` |
+| `executable` | 必需 | `string` |
+| `instance` | 必需 | `string` |
+| `model` | 可选 | `string` |
+| `nativeSessionId` | 必需 | `string` |
+| `nativeToolAllowlist` | 可选 | [`string[]`](#persistence-type-sha256-93c33d9687613293f8c95d46c4d922fe9ceae83b84c384beff5c3315abe005f2) |
+| `permissionMode` | 必需 | `string` |
+| `runtime` | 必需 | `"claude"` |
+| `userConfiguration` | 必需 | [`union (2 variants)`](#persistence-type-sha256-6d156cc5f5e9388d26d8f0052cbf925f0aa12a50c244d773efae9b9bae450e87) |
+| `version` | 必需 | `1` |
+
+<a id="persistence-type-sha256-c41096ccb2edb279bea1b4be949aa51e06bff576d007ec642ad5158cbf772c84"></a>
+
+<a id="persistence-type-nativedispatchstate"></a>
+
+<a id="persistence-type-packagesexperimentalsubagent-oarsrcnative-eventstsnativedispatchstate"></a>
+
+### `NativeDispatchState`
+
+SHA-256: `c41096ccb2edb279bea1b4be949aa51e06bff576d007ec642ad5158cbf772c84`
+
+来源：[`packages/experimental/subagent-oar/src/native-events.ts:58`](../packages/experimental/subagent-oar/src/native-events.ts)
+
+以下类型之一：
+
+- `"accepted"`
+- `"ambiguous"`
+- `"dispatching"`
+- `"rejected"`
+
+<a id="persistence-type-sha256-c6f9c8084575977833fbf121bb0b72f147151f87fb616ad3505635a75f2d5b4d"></a>
+
+<a id="persistence-type-nativeinputdispatch"></a>
+
+<a id="persistence-type-packagesexperimentalsubagent-oarsrcnative-eventstsnativeinputdispatch"></a>
+
+### `NativeInputDispatch`
+
+SHA-256: `c6f9c8084575977833fbf121bb0b72f147151f87fb616ad3505635a75f2d5b4d`
+
+来源：[`packages/experimental/subagent-oar/src/native-events.ts:61`](../packages/experimental/subagent-oar/src/native-events.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `failure` | 可选 | `string` |
+| `messageId` | 必需 | `string` |
+| `nativeInputId` | 可选 | `string` |
+| `state` | 必需 | [`NativeDispatchState`](#persistence-type-sha256-c41096ccb2edb279bea1b4be949aa51e06bff576d007ec642ad5158cbf772c84) |
+| `version` | 必需 | `1` |
+
+<a id="persistence-type-sha256-20801f2dd9b622913f5a373e1b213baf5610ef18eaf2f811edcbd37847ed1698"></a>
+
+<a id="persistence-type-nativesysteminstruction"></a>
+
+<a id="persistence-type-packagesexperimentalsubagent-oarsrcnative-eventstsnativesysteminstruction"></a>
+
+### `NativeSystemInstruction`
+
+SHA-256: `20801f2dd9b622913f5a373e1b213baf5610ef18eaf2f811edcbd37847ed1698`
+
+来源：[`packages/experimental/subagent-oar/src/native-events.ts:75`](../packages/experimental/subagent-oar/src/native-events.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `instructions` | 可选 | `string` |
+| `step` | 必需 | `number` |
+| `systemPrompt` | 可选 | `string` |
+| `turn` | 必需 | `number` |
+| `version` | 必需 | `1` |
+
 <a id="persistence-type-sha256-8e8e91646a5cae3fc78f7532a0013ff2088ae47077642c2edd507a508209b8af"></a>
 
 <a id="persistence-type-oneshotscheduledispatchchange"></a>
@@ -5684,6 +5896,17 @@ SHA-256: `50cf02d875f8a1f1411f4a6fbcffab9120ccef5f74a47331fbf29480e5f68f48`
 
 - `"fork"`
 - `"fresh"`
+
+<a id="persistence-type-sha256-6d156cc5f5e9388d26d8f0052cbf925f0aa12a50c244d773efae9b9bae450e87"></a>
+
+### `union (2 variants)`
+
+SHA-256: `6d156cc5f5e9388d26d8f0052cbf925f0aa12a50c244d773efae9b9bae450e87`
+
+以下类型之一：
+
+- `"exclude"`
+- `"include"`
 
 <a id="persistence-type-sha256-824a4aad44a54e245c67196817d67946734a2dc0eee0b0b6834a5b2a6ef352ce"></a>
 
@@ -7860,7 +8083,7 @@ SHA-256: `9c001ecb5e1d3c3894410db2a1e383842e5f8454fb52182338686158abc1b3ee`
 
 SHA-256: `b1ebd5cda47d90d980bb05bffc3f970c51537b9aff15b3bc3d639811727741b1`
 
-来源：[`packages/experimental/agent-team/src/types.ts:230`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/experimental/agent-team/src/types.ts:255`](../packages/experimental/agent-team/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -7888,7 +8111,7 @@ SHA-256: `6bc8e51124d0874bc89e1d0ceff381a9c3cd0fc240667d69f841ce4f60f65fe5`
 
 SHA-256: `ea08ec1df0c33108fd03345b9af199cf04dea450aa045d3c683f216311403403`
 
-来源：[`packages/experimental/agent-team/src/types.ts:234`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/experimental/agent-team/src/types.ts:259`](../packages/experimental/agent-team/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -7902,7 +8125,7 @@ SHA-256: `ea08ec1df0c33108fd03345b9af199cf04dea450aa045d3c683f216311403403`
 
 SHA-256: `0bcfaf5566d271028429ac7b562cb59053c9d78b8ae14708c35fac835108d1b1`
 
-来源：[`packages/experimental/agent-team/src/types.ts:236`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/experimental/agent-team/src/types.ts:261`](../packages/experimental/agent-team/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -8048,7 +8271,7 @@ SHA-256: `477614bca595a9e7adb5a1870be446b9a8684f3ba8950259d6289f2d3b74f028`
 
 SHA-256: `a40d12070f6f4a124f32fb3cc86e7857554702e32f0eda3080a25c4b9ac9b18c`
 
-来源：[`packages/experimental/agent-team/src/types.ts:232`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/experimental/agent-team/src/types.ts:257`](../packages/experimental/agent-team/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -8582,6 +8805,54 @@ SHA-256: `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc`
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"model/selection"` |
+
+<a id="persistence-type-sha256-5f4d3eb47a0c4339c3d47c870cc54e6000718507b7b20d1861e170a4f6e4cb5a"></a>
+
+<a id="persistence-type-eventnativeagent-binding"></a>
+
+### `{ type: "native/agent-binding" }`
+
+SHA-256: `5f4d3eb47a0c4339c3d47c870cc54e6000718507b7b20d1861e170a4f6e4cb5a`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`NativeAgentBinding`](#persistence-type-sha256-30676c6dfcb71cff94c5a01e06c2ec6ad74cd73f00e4a8862a567ea3a0e17034) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"native/agent-binding"` |
+
+<a id="persistence-type-sha256-a25ac29295794f25aa4a21277f8c8d2d6eb3c2058683fdfb8d06d6735d90b0fe"></a>
+
+<a id="persistence-type-eventnativeinput-dispatch"></a>
+
+### `{ type: "native/input-dispatch" }`
+
+SHA-256: `a25ac29295794f25aa4a21277f8c8d2d6eb3c2058683fdfb8d06d6735d90b0fe`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`NativeInputDispatch`](#persistence-type-sha256-c6f9c8084575977833fbf121bb0b72f147151f87fb616ad3505635a75f2d5b4d) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"native/input-dispatch"` |
+
+<a id="persistence-type-sha256-57a9e7a776956325de40a5c3cd5f105811ec333e1bf8b440063cdee71b4b8b27"></a>
+
+<a id="persistence-type-eventnativesystem-instruction"></a>
+
+### `{ type: "native/system-instruction" }`
+
+SHA-256: `57a9e7a776956325de40a5c3cd5f105811ec333e1bf8b440063cdee71b4b8b27`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`NativeSystemInstruction`](#persistence-type-sha256-20801f2dd9b622913f5a373e1b213baf5610ef18eaf2f811edcbd37847ed1698) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"native/system-instruction"` |
 
 <a id="persistence-type-sha256-5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b"></a>
 

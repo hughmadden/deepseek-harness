@@ -46,6 +46,8 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `providerName` | `spawn` | 注册到 `ctx.subagents` 的提供方名称 |
+| `inheritsParentAgentRoute` | `true` | 子级是否继承父 Agent 的 DSH provider/model 路由。原生执行实例设为 `false`，随后拒绝 `agentOptions` |
+| `requiresAgentStepExecutor` | `false` | 每个子级是否需要在提示词准入前由所选 Agent preset 挂载 `agentStepExecutor`；否则创建以 `EXECUTOR_UNAVAILABLE` 失败 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-subagent-spawn-in-process)是每个受支持字段及其 JSDoc 的穷尽式真源。
 

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package lets the model create named teammates, send them messages, inspect availability, wait for progress, interrupt stuck work, and coordinate through a shared task board. Every team member receives the same nine tools and guidance for coordinating in a shared workspace. It replaces legacy subagent controls with the same tool names, so compositions that need both must disable the legacy definitions. The package is published under its experimental name and provides no stability guarantee.
+This package lets the model create named teammates, send them messages, inspect availability, wait for progress, interrupt stuck work, and coordinate through a shared task board. Every team member receives the same nine tools and guidance for coordinating in a shared workspace. A host may also configure named spawn backends; the Lead then selects one of those aliases instead of choosing a runtime setting. It replaces legacy subagent controls with the same tool names, so compositions that need both must disable the legacy definitions. The package is published under its experimental name and provides no stability guarantee.
 
 ## Table of Contents
 
@@ -41,12 +41,34 @@ The smallest addition to an existing composition is the two-package fragment fro
   config:
     freshProvider: spawn
     forkProvider: fork
+    backends:
+      claude-native:
+        provider: spawn-native
+        agentPreset: native-claude
+        context: fresh
+        description: Claude CLI through the native executor
 ```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `freshProvider` | `spawn` | Provider that starts fresh teammates |
 | `forkProvider` | `fork` | Provider that starts fork teammates |
+| `backends` | `{}` | Host-configured teammate backends keyed by the model-facing alias |
+
+### Configured teammate backends
+
+A backend alias names one registered subagent provider plus optional child composition. When at least one alias exists, `spawn_teammate` gains an optional `backend` enum; omitting it keeps the `freshProvider`/`forkProvider` behavior above.
+
+| Alias field | Required | Meaning |
+|---|---|---|
+| `provider` | yes | Registered `ctx.subagents` provider that starts the teammate |
+| `agentPreset` | no | Agent Preset selected for the child instead of the Lead's composition |
+| `context` | no | Context the alias starts; an explicit conflicting request is rejected, never silently overridden |
+| `description` | no | Host description shown in the tool's backend guidance |
+| `agentOptions.provider` / `.model` | paired | Bound route for a real registered DSH provider/model |
+| `agentOptions.reasoningEffort` / `.maxTokens` | no | Route effort and output-token overrides |
+
+The alias set is host configuration, not model input: the model chooses only an alias name, so an executable path, configuration directory, account, or credential can never be selected through the tool. Unknown configuration fields fail the plugin load instead of being ignored. A native executor backend names its provider (for example `spawn-native`) and preset and leaves `agentOptions` unbound, because that runtime owns its native session route; binding `agentOptions` to a provider that advertises no route capability fails the creation loudly. The provider, preset, and route capabilities are re-checked for each creation through the owning subagent service.
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-experimental-tool-agent-team) is the exhaustive source for every accepted field and its JSDoc.
 
@@ -56,7 +78,7 @@ Try it by asking the Lead model: "create a teammate named reviewer to check the 
 
 The nine tools group into four capabilities:
 
-- **Create a teammate** — `spawn_teammate` takes a name, a description, and the initial task; only the Lead can call it.
+- **Create a teammate** — `spawn_teammate` takes a name, a description, the initial task, and, when the host configured aliases, an optional teammate `backend`; only the Lead can call it.
 - **Send messages** — `send_message` steers a running member at its nearest step boundary, starts or resumes an inactive member.
 - **See and wait** — `list_agents` returns each member’s `target` and availability; `wait_agent` waits for the next team change; `interrupt_agent` stops a teammate's current turn (Lead only).
 - **Manage the task board** — `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update` add, browse, read, and update shared tasks.
@@ -92,10 +114,15 @@ The [Agent Teams Agent Note](../../../.agents/notes/implemented/feature/2026-08-
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: config, the fixed policy text, and the nine scoped tool registrations |
+| [`src/backends.ts`](src/backends.ts) | Backend alias validation, context resolution, provider capability checks, and model-facing guidance |
 
 ### Policy and tools
 
-One `team:policy` section on the member scope states the shared coordination rules; the fixed text and the nine tool registrations are declared in [`src/index.ts`](src/index.ts). The nine tool schemas are registered in scopes recognized as Team members at publication. Scoped registrations with the same names as the legacy global continuable-subagent controls shadow those globals for team members only.
+One `team:policy` section on the member scope states the shared coordination rules; the fixed text and the nine tool registrations are declared in [`src/index.ts`](src/index.ts). The nine tool schemas are registered in scopes recognized as Team members at publication. Scoped registrations with the same names as the legacy global continuable-subagent controls shadow those globals for team members only. The plugin also provides the optional `teamNativeLeadTools` contribution: a native Lead receives `spawn_teammate` and `interrupt_agent` in addition to the common peer tools from the native bridge, with the same backend-alias dispatch and schema, while native teammates never receive them.
+
+### Backend resolution
+
+`resolveConfig()` validates the alias shape at plugin load, rejects unknown fields so a misplaced executable or credential setting cannot be silently ignored, and detaches the configured route. Each creation resolves the alias, intersects the requested and configured context (`args.context ?? alias.context ?? 'fresh'`) and rejects a contradiction, then asks the subagent service to start the child with the alias provider, preset, and bound route. Provider registration and capability checks run for that creation, so a provider mounted after this plugin is still honored and an unusable alias fails loud.
 
 ### Scoped registration and teardown
 
@@ -128,7 +155,7 @@ One shared system policy covers Team availability, shared-cwd safety, task coord
 
 #### Token effect
 
-Fixed policy and schema cost on every Team member request. Identity is part of the complete runtime-context snapshot. An unchanged retained snapshot adds no message; changed or removed context causes the loop to append a complete snapshot, including identity. Tool calls add compact JSON roster, task, wait, or receipt results. Peer content is retained by the Team domain in the target's history.
+Fixed policy and schema cost on every Team member request. Configuring backends adds one optional `backend` enum property to the Lead's creation schema in place of any raw runtime choice; a composition without `backends` keeps the original schema and token cost. Identity is part of the complete runtime-context snapshot. An unchanged retained snapshot adds no message; changed or removed context causes the loop to append a complete snapshot, including identity. Tool calls add compact JSON roster, task, wait, or receipt results. Peer content is retained by the Team domain in the target's history.
 
 #### KV Cache effect
 
@@ -143,6 +170,7 @@ These limits describe what the policy and tools cannot guarantee for a team. The
 - **Prompt policy is coordination, not confinement** — it cannot stop Bash or external processes from writing overlapping files.
 - **No Web controls** — browser roster and task-board presentation is outside this runtime package.
 - **Experimental prototype with no stability promise** — the package is public, but its schemas can change freely while it incubates.
+- **Aliases are static host configuration** — changing the alias set changes the creation schema, and this package validates capability availability only at creation; it cannot make a provider, preset, or route exist.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -1,0 +1,58 @@
+# Keyless native-execution SDK fixture.
+# The ordinary Lead keeps the shipped composition plus a staged model adapter
+# (the external model boundary). The native member preset mounts the production
+# OAR executor over a scripted runtime and the real Team native-context row.
+# The SDK lane discovers persisted Sessions as raw JSONL, so the keyless
+# scenario pins the same uncompressed persistence the other authored SDK
+# scenarios use.
+# A keyless authored recording cannot freeze wall-clock context, so the
+# scenario omits the volatile time-context section entirely.
+- id: time-context
+  disabled: true
+
+- id: session-persistence-jsonl
+  config:
+    root: !!js dshHomePath('sessions')
+    compression: none
+
+- insert:
+    - id: native-fixture-lead-model
+      name: ./fixtures/lead-model.ts
+
+    - id: native-fixture-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: native-fixture-standard
+
+    - id: native-fixture-standard
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: native-fixture-standard
+        plugins: []
+
+    - id: native-fixture-preset-author
+      name: ./fixtures/preset-author.ts
+
+    - id: native-fixture-spawn
+      name: '@deepseek-ai/dsh-subagent-spawn-in-process'
+      config:
+        providerName: spawn-native
+        inheritsParentAgentRoute: false
+        requiresAgentStepExecutor: true
+
+    - id: native-fixture-team
+      name: '@deepseek-ai/dsh-experimental-agent-team'
+
+    - id: native-fixture-team-tools
+      name: '@deepseek-ai/dsh-experimental-tool-agent-team'
+      config:
+        interrupt: true
+        backends:
+          native:
+            provider: spawn-native
+            agentPreset: native-fixture-claude
+            context: fresh
+          native-broken:
+            provider: spawn-native
+            agentPreset: native-fixture-noexecutor
+            context: fresh

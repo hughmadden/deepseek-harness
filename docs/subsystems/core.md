@@ -411,6 +411,16 @@ type RequestErrorAction = { kind: 'retry' } | undefined
 type SessionStartSource = 'startup' | 'resume' | 'clear' | 'compact'
 ```
 
+## Step execution
+
+An Agent preset may provide a scoped `agentStepExecutor` service. The loop resolves it for the bound Agent through `ctx.agentPresets.serviceFor(agent, 'agentStepExecutor')` and memoizes the result at the first step; absence keeps the default model loop byte-identical, and a host-realm service of that name is never consulted.
+
+The loop keeps the turn and step boundaries, the durable inbox claim, `user/message` surface admission, status, cancellation, and teardown. An executor performs only the claimed step, appends its own assistant settlement, and never creates or disposes a tool set; the external branch skips model selection, prompt assembly, runtime context, tool declaration, and `agent/pre-step`. `claimNextStep()` removes currently pending next-step input through the loop's durable inbox, appends each claimed message as a `user/message` surface node, and emits `agent/inbox/claimed` before returning; it is valid only during that exact `execute` call and throws after it returns. `onNextStep()` coalesces loop-owned notifications of new next-step input during the step rather than requiring the executor to poll.
+
+A local child provider can require this composition with `requiresAgentStepExecutor: true`; child creation then fails with `EXECUTOR_UNAVAILABLE` unless the selected preset mounts `agentStepExecutor`, so a native child cannot silently fall back to the default model loop. The [agent-loop package](../../packages/core/agent-loop/README.md) owns the implementation details, and [`packages/core/agent/src/execution.ts`](../../packages/core/agent/src/execution.ts) owns these types.
+
+Source: [`packages/core/agent/src/execution.ts`](../../packages/core/agent/src/execution.ts)
+
 ## Sessions
 
 A `Session` is an **append-only log** of typed `SessionEvent`s — the single source of truth. The LLM message history is *derived* from the log (`deriveMessages()`), not stored separately. Every entry carries a monotonic `seq`, a `time`, and a `type`-discriminated `data` payload; surface variants may also list cited earlier events in `sourceEventSeqs` and carry a `surfaceOp`.
@@ -862,6 +872,24 @@ roots(): Agent[]
 Types: [Session](session.md)
 
 Source: [`packages/core/agent/src/index.ts`](../../packages/core/agent/src/index.ts)
+
+<a id="ctxagentstepexecutor--agentstepexecutor"></a>
+
+### `ctx.agentStepExecutor` — `AgentStepExecutor`
+
+Per-Agent step executor supplied by an Agent preset's isolated composition. The loop keeps `turn/start`, `step/start`, `user/message`, `step/end`, `turn/end`, `agent/turn-stopping`, inbox ownership, status, cancellation, and teardown; the executor performs only the step's work and appends its own surface settlement. An absent executor preserves the default model loop.
+
+```ts cordis-catalog
+/**
+ * Execute one claimed step to settlement.
+ * @param agent - the exact Agent whose step is running.
+ * @param input - claimed messages, cancellation, and the loop-owned mid-step claim capability.
+ * @returns the step outcome; reject with the native failure or cancellation.
+ */
+execute(agent: Agent, input: AgentStepExecutionInput): Promise<AgentStepExecutionOutcome>
+```
+
+Source: [`packages/core/agent/src/execution.ts`](../../packages/core/agent/src/execution.ts)
 
 <a id="agent-events"></a>
 

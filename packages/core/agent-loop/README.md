@@ -79,6 +79,8 @@ Each step sends the session's derived history — with the latest non-empty `sys
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+If the bound Agent's preset provides `agentStepExecutor`, `preStep` claims the inbox and returns an external step instead of assembling a model request. The loop skips model selection, tool resolution, prompt assembly, runtime context, and `agent/pre-step`, calls the executor, and records `step/start`, the claimed `user/message` admissions, the executor's assistant settlement, `step/end`, and the turn outcome. The executor may call the loop-owned `claimNextStep()` during its step; the loop durably splices the next-step inbox, appends each claimed message as a `user/message` surface node, and emits `agent/inbox/claimed` before returning. Without an executor the default model path is unchanged.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

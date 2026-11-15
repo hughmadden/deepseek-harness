@@ -100,7 +100,7 @@ kind: "package-reference"
 <details>
 <summary>实现内部细节 — 点击展开</summary>
 
-此示例挂载同一提供方的两个实例和[外部委派工具](../tool-subagent-oar/README.zh.md)。[`src/index.ts`](src/index.ts)注册提供方；工具包负责运行时选择和任务展示。提供方使用 OAR 的运行时注册表和会话 API 完成启动、单次提示、答复收集、取消及释放。OAR 负责原生进程；这些会话不使用 DSH 子进程提供方。
+本包还在 `@deepseek-ai/dsh-experimental-subagent-oar/execution` 导出 preset 作用域内的原生步骤执行器。在同一个 `cordis:group` 隔离 realm 内，把它与原生提供方 `subagent-spawn-in-process` 行 `{ providerName: 'spawn-native', inheritsParentAgentRoute: false, requiresAgentStepExecutor: true }` 以及注册 `nativeExecutionContext` 的业务插件一起组合进 Agent preset。执行器每次 activation 打开或恢复一个 OAR Claude CLI 会话，把原生实例绑定、每个输入的调拨状态以及原生系统指令文本记录为必需 Session 事件，并为每个原生轮次追加一条纯文本 assistant 结算；DSH 循环仍负责轮次/步骤边界、surface 用户消息、状态、取消与拆除。执行器对 Agent 角色是中立的：它为任何在 preset 中挂载它的 Agent 提供同一套按确切 Agent 的步骤服务；该 Agent 是 Team Lead 还是 teammate、获得哪些 Team 工具，由业务 `nativeExecutionContext` 投影决定，而非本包。`/execution` 的 Config 要求显式 `instance`、`executable`、`configDir`、`permissionMode` 与 `userConfiguration`（`include` 或 `exclude`，无默认值），以及可选的 `model`、`effort`、`allowAmbientCredentials`（默认 false）、`timeoutMs`、`evidenceProvider` 与 `nativeToolAllowlist`。`permissionMode` 只接受本运行时能够无人值守驱动的已安装 CLI 模式：`dontAsk`、`acceptEdits`、`plan`；`plan` 不执行任何工具，已退役的 `default` 选择会被拒绝而不是继续宣传。`nativeToolAllowlist` 是可选的 host-only 窄内置规则列表（例如 `Read` 或 `Bash(pnpm test:*)`），默认为空，拒绝通配符、裸 `Bash` 与 MCP 模式（所提供的 Team 工具会自动预批准），其规范化形式会绑定到恢复身份。执行器要求 `sessionProjections` 服务，并注册 host-only 的 `nativeOarExecution` 投影单元，折叠原生绑定、输入派发标记与子 Session 自己的 surface 用户消息；生产读取使用投影句柄而非同步事件历史扫描。缺少 `sessionProjections` 的组合会在启动时以 `projection-unavailable` 失败；插件激活会在提供执行器之前等待注册完成；持久化的原生记录损坏则在恢复时以 `invalid-native-state` 失败。原生绑定记录这些身份字段；后续恢复在打开 CLI 之前拒绝已更改的实例、权限模式、用户配置选择或内置允许列表。preset 注册表会把同一个执行器服务共享给选择该 preset 的每个 Agent；服务为每个确切 Agent 保留一个 activation、steer 状态与所提供的 MCP 端点，随 Agent 作用域释放该执行器，并在 preset 卸载时释放其余执行器。`userConfiguration: include` 可能加载实时 Claude 设置、hooks、插件和额外 MCP server，且原生权限模式只是审批策略而非 OS 沙箱；`exclude` 避免加载这些实时用户配置。省略 `model` 或 `effort` 时使用所选 `userConfiguration` 策略下的 CLI 默认值；它不会覆盖该策略，因此 `exclude` 不会保留实时设置中用户选择的值。冷恢复依赖原生 transcript 持久化，因此它保持开启，原生会话会写入所选 `CLAUDE_CONFIG_DIR`。原生 Claude 的审批仅针对本执行器所提供的工具显式开放：`permissionMode: dontAsk` 配合 OAR 强制注入的 `--permission-prompts none` 会拒绝任何本应提示的工具，因此执行器推导确切的 `mcp__dsh-team__<name>` 列表并作为单个 `--allowedTools` 参数传入。它绝不使用通配符、笼统的内置工具许可或绕过标志；更广泛的内置 Bash/Edit 使用需要该审批面之外的独立窄配置。取消操作会在步骤报告停止之前，等待最多 2 秒的有界宽限期，让晚到的获取资源（所提供的 MCP 端点或原生会话）完成撤销；若资源在宽限期之后才结束，即使 host 可能已报告停止，仍会以尽力而为的方式撤销（永不结束的获取结果相同）。当 OAR 自己的 `dispose()` 仍在等待进程退出时，有界拆除等待并不证明原生进程已消失。下面的示例挂载同一提供方的两个一次性实例和[外部委派工具](../tool-subagent-oar/README.zh.md)。[`src/index.ts`](src/index.ts)注册提供方；工具包负责运行时选择和任务展示。提供方使用 OAR 的运行时注册表和会话 API 完成启动、单次提示、答复收集、取消及释放。OAR 负责原生进程；这些会话不使用 DSH 子进程提供方。
 
 依赖补丁对原生安装探测应用环境覆盖，并允许 Claude 显式使用 `--permission-mode`，并在存在该参数时关闭 OAR 强制的权限绕过。示例传入 `--permission-mode dontAsk --permission-prompts none`。Codex 接收 `-c sandbox_mode="workspace-write"`。OAR 将 Codex 审批策略设为 `never`。两条路径均不将原生审批请求转发到 DSH 交互界面。Codex 启动失败时会停止 app-server 并等待其退出，包括响应中缺少线程 id 的情况。
 
@@ -162,6 +162,8 @@ kind: "package-reference"
 - **启动取消：** OAR 不提供会话打开期间的即时取消。取消操作会等待打开完成并释放迟到的会话；显式配置的 `timeoutMs` 仅在成功打开后开始计时。
 - **进程与历史所有权：** OAR 处理原生进程，原生运行时可能保留转录记录。DSH 不对这些进程应用其子进程沙箱或受管理的后代进程清理。
 - **单次文本：** 不提供继续、恢复、结构化输出、进度流或副作用回滚。取消前的原生更改会保留。
+- **原生执行器流式输出：**`/execution` 子路径记录持久轮次结算，而不是实时 token 流；原生 CLI 的 `stream-json` 事件不会重建为 DSH `assistant/message` chunk。
+- **原生执行器恢复：** 原生目标缺失或不可用、或宿主重启后调拨结果不明时，会显式失败，绝不用新的原生会话替代。原生子级绝不继承 DSH 模型路由；后端别名配置不得提供 `agentOptions`。
 
 <a id="dev-note"></a>
 ### 开发备注

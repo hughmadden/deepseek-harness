@@ -10,7 +10,9 @@ import type {
   AgentEventDispatch,
   AgentOptions,
   AgentStatus,
+  AgentStepExecutor,
   CancelOptions,
+  ClaimedNextStep,
   ModelSelection,
   ModelSelectionProjectionState,
   InboxTarget,
@@ -19,6 +21,9 @@ import type {
   RequestErrorAction,
 } from '@deepseek-ai/dsh-agent'
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
+// Type-only: make `loopCtx.get('agentPresets')` resolve to the preset roster so
+// the loop can read the preset-scoped step executor for one bound Agent.
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
   LlmError,
@@ -64,6 +69,12 @@ type StepEndReason = Extract<TurnEndReason, { kind: 'completed' | 'max-tokens' }
 
 type PreparedStep =
   | { kind: 'reject' }
+  | {
+    kind: 'external'
+    messages: UserMessage[]
+    /** Preset-scoped executor that owns this step's execution. */
+    executor: AgentStepExecutor
+  }
   | {
     kind: 'enter'
     messages: UserMessage[]
@@ -133,6 +144,10 @@ export class ReactLoopAgent implements Agent {
   private readonly systemPrompt: SystemPromptProjection
   /** Identities fully frozen by this loop; weak references do not retain replaced history. */
   private readonly frozenMessages = new WeakSet<Message>()
+  /** Whether the preset-scoped step executor lookup ran for this Agent. */
+  private executorResolved = false
+  /** Memoized preset-scoped executor; undefined keeps the default model loop. */
+  private executor: AgentStepExecutor | undefined
 
   constructor(
     private loopCtx: Context,
@@ -285,6 +300,11 @@ export class ReactLoopAgent implements Agent {
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
     const claimed = this.inbox.claim(target, position.turn)
+    const executor = this.resolveStepExecutor()
+    // An external executor skips model selection, prompt assembly, runtime
+    // context, tool declaration, and the agent/pre-step waterfall: those all
+    // describe a DSH model request the executor does not make.
+    if (executor !== undefined) return { kind: 'external', messages: claimed, executor }
     const selection = this.model.current()
     if (selection === undefined) {
       throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`)
@@ -313,6 +333,81 @@ export class ReactLoopAgent implements Agent {
     } catch (error: unknown) {
       toolSet.dispose()
       throw error
+    }
+  }
+
+  /**
+   * Resolve this Agent's preset-scoped step executor once.
+   * @returns the executor bound to this exact Agent, or undefined for the model loop.
+   */
+  private resolveStepExecutor(): AgentStepExecutor | undefined {
+    if (this.executorResolved) return this.executor
+    this.executorResolved = true
+    this.executor = this.loopCtx.get('agentPresets')?.serviceFor(this, 'agentStepExecutor')
+    return this.executor
+  }
+
+  /**
+   * Run one claimed step through the preset-scoped executor. The loop has
+   * already claimed the input and opened `step/start`; this method admits the
+   * claimed messages on the surface, offers the loop-owned mid-step claim and
+   * notification capabilities, and maps the executor's outcome.
+   * @param decision - external step decision carrying its claimed messages and executor.
+   * @returns the step ending to record for the turn.
+   */
+  private async externalStep(decision: Extract<PreparedStep, { kind: 'external' }>): Promise<StepEndReason> {
+    /* v8 ignore next -- private callers establish the running phase before executing a step */
+    if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": external step outside running phase`)
+    const { turn, step, abort: { signal } } = this.phase
+    for (const message of decision.messages) this.session.append('user/message', message, { surfaceOp: 'append' })
+    const listeners = new Set<() => void>()
+    let closed = false
+    let notifyScheduled = false
+    // Coalesce insertions into one bounded notification per microtask; a
+    // retained executor callback cannot observe listeners after the step returns.
+    const notify = (): void => {
+      if (closed || notifyScheduled) return
+      notifyScheduled = true
+      queueMicrotask(() => {
+        notifyScheduled = false
+        if (closed) return
+        for (const listener of [...listeners]) {
+          try {
+            listener()
+          } catch (error: unknown) {
+            this.loopCtx.logger.warn(`agent "${this.id}" next-step listener failed: ${errorChain(error)}`)
+          }
+        }
+      })
+    }
+    const stopInserted = this.ctx.on('agent/inbox/inserted', () => { notify() })
+    const claimNextStep = (): ClaimedNextStep => {
+      if (closed) throw new Error(`agent "${this.id}" next-step claim outside its external step`)
+      const claimed = this.inbox.claim('next-step', turn)
+      // The loop owns prompt admission: claimed input reaches the surface here,
+      // before the executor forwards it to its native runtime.
+      for (const message of claimed) this.session.append('user/message', message, { surfaceOp: 'append' })
+      return { messages: claimed }
+    }
+    try {
+      if (this.inbox.nextStep.length > 0) notify()
+      const outcome = await decision.executor.execute(this, {
+        turn,
+        step,
+        messages: decision.messages,
+        signal,
+        claimNextStep,
+        onNextStep: (listener) => {
+          if (closed) return () => {}
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+      })
+      return outcome.kind === 'max-tokens' ? { kind: 'max-tokens' } : { kind: 'completed' }
+    } finally {
+      closed = true
+      stopInserted()
+      listeners.clear()
     }
   }
 
@@ -349,10 +444,10 @@ export class ReactLoopAgent implements Agent {
           turnEnds = { kind: 'blocked' }
           return false
         }
-        try {
+        if (decision.kind === 'external') {
           if (turnEnds && decision.messages.length === 0) break
-          // A removed waking message or an enter decision rewritten to empty
-          // still owns the initial turn boundary, but it spends no model call.
+          // A removed waking message still owns the initial turn boundary but
+          // spends no native turn.
           if (phase.step === 0 && decision.messages.length === 0) {
             turnEnds = { kind: 'completed' }
             return false
@@ -360,36 +455,57 @@ export class ReactLoopAgent implements Agent {
           signal.throwIfAborted()
           this.session.append('step/start', { turn, step })
           phase.step = step
-          const toolRecovery = new ToolCallRecovery()
-          const stopRecovery = this.ctx.on('session/event', (session, event) => {
-            if (session === this.session) toolRecovery.observe(event)
-          })
           try {
             // max-tokens is sticky: once any step hits the ceiling, later steps
             // that complete normally must not downgrade the turn outcome.
-            const stepEnd = await this.step(decision)
-            // max-tokens stays sticky: a later completed step must not
-            // downgrade the turn outcome.
+            const stepEnd = await this.externalStep(decision)
             if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
-          } catch (error: unknown) {
-            try {
-              for (const event of toolRecovery.results()) {
-                this.session.append('tool/result', event.data, {
-                  surfaceOp: 'append',
-                  ...event.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: event.sourceEventSeqs },
-                })
-              }
-            } catch (recoveryError: unknown) {
-              throw new AggregateError([error, recoveryError], 'Step failed and its pending tool results could not be recorded', { cause: error })
-            }
-            throw error
           } finally {
-            stopRecovery()
             this.session.append('step/end', { turn, step })
           }
-        } finally {
-          // Admission closes once the step's tool batch settles or no step opens.
-          decision.toolSet.dispose()
+        } else {
+          try {
+            if (turnEnds && decision.messages.length === 0) break
+            // A removed waking message or an enter decision rewritten to empty
+            // still owns the initial turn boundary, but it spends no model call.
+            if (phase.step === 0 && decision.messages.length === 0) {
+              turnEnds = { kind: 'completed' }
+              return false
+            }
+            signal.throwIfAborted()
+            this.session.append('step/start', { turn, step })
+            phase.step = step
+            const toolRecovery = new ToolCallRecovery()
+            const stopRecovery = this.ctx.on('session/event', (session, event) => {
+              if (session === this.session) toolRecovery.observe(event)
+            })
+            try {
+              // max-tokens is sticky: once any step hits the ceiling, later steps
+              // that complete normally must not downgrade the turn outcome.
+              const stepEnd = await this.step(decision)
+              // max-tokens stays sticky: a later completed step must not
+              // downgrade the turn outcome.
+              if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
+            } catch (error: unknown) {
+              try {
+                for (const event of toolRecovery.results()) {
+                  this.session.append('tool/result', event.data, {
+                    surfaceOp: 'append',
+                    ...event.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: event.sourceEventSeqs },
+                  })
+                }
+              } catch (recoveryError: unknown) {
+                throw new AggregateError([error, recoveryError], 'Step failed and its pending tool results could not be recorded', { cause: error })
+              }
+              throw error
+            } finally {
+              stopRecovery()
+              this.session.append('step/end', { turn, step })
+            }
+          } finally {
+            // Admission closes once the step's tool batch settles or no step opens.
+            decision.toolSet.dispose()
+          }
         }
         signal.throwIfAborted()
         if (turnEnds && this.inbox.nextStep.length === 0) {

@@ -419,6 +419,18 @@ type RequestErrorAction = { kind: 'retry' } | undefined
 type SessionStartSource = 'startup' | 'resume' | 'clear' | 'compact'
 ```
 
+## 步骤执行
+
+<a id="step-execution"></a>
+
+Agent preset 可以提供作用域内的 `agentStepExecutor` 服务。循环在首次步骤时通过 `ctx.agentPresets.serviceFor(agent, 'agentStepExecutor')` 为已绑定 Agent 解析并记忆该服务；缺失时保持默认模型循环逐字节不变，且绝不会查询宿主 realm 中同名服务。
+
+循环保留轮次与步骤边界、持久 inbox 领取、`user/message` surface 准入、状态、取消与拆除。执行器只执行已领取步骤、自行追加 assistant 结算，并且从不创建或释放工具集；外部分支跳过模型选择、提示词组装、运行时上下文、工具声明与 `agent/pre-step`。`claimNextStep()` 通过循环的持久 inbox 移除当前待处理的 next-step 输入，在返回前把每个已领取消息作为 `user/message` surface 节点追加并发出 `agent/inbox/claimed`；它只在该次 `execute` 调用期间有效，返回后调用会抛出。`onNextStep()` 合并循环拥有的新 next-step 输入通知，执行器无需轮询。
+
+本地子提供方可以设置 `requiresAgentStepExecutor: true` 要求该组合；若所选 preset 未挂载 `agentStepExecutor`，子创建会以 `EXECUTOR_UNAVAILABLE` 失败，因此原生子会话不会静默回退到默认模型循环。[agent-loop 包](../../packages/core/agent-loop/README.zh.md) 负责实现细节，[`packages/core/agent/src/execution.ts`](../../packages/core/agent/src/execution.ts) 拥有这些类型。
+
+Source: [`packages/core/agent/src/execution.ts`](../../packages/core/agent/src/execution.ts)
+
 ## 会话
 
 `Session` 是一份类型化 `SessionEvent` 的**仅追加日志**——唯一的真源。LLM 消息历史从日志*派生*（`deriveMessages()`），而非单独存储。每个条目携带单调的 `seq`、`time` 与按 `type` 判别的 `data` payload；surface 变体还可以在 `sourceEventSeqs` 中列出被引用的较早事件，并携带 `surfaceOp`。
@@ -874,6 +886,24 @@ roots(): Agent[]
 Types: [Session](session.zh.md)
 
 Source: [`packages/core/agent/src/index.ts`](../../packages/core/agent/src/index.ts)
+
+<a id="ctxagentstepexecutor--agentstepexecutor"></a>
+
+### `ctx.agentStepExecutor` — `AgentStepExecutor`
+
+Per-Agent step executor supplied by an Agent preset's isolated composition. The loop keeps `turn/start`, `step/start`, `user/message`, `step/end`, `turn/end`, `agent/turn-stopping`, inbox ownership, status, cancellation, and teardown; the executor performs only the step's work and appends its own surface settlement. An absent executor preserves the default model loop.
+
+```ts cordis-catalog
+/**
+ * Execute one claimed step to settlement.
+ * @param agent - the exact Agent whose step is running.
+ * @param input - claimed messages, cancellation, and the loop-owned mid-step claim capability.
+ * @returns the step outcome; reject with the native failure or cancellation.
+ */
+execute(agent: Agent, input: AgentStepExecutionInput): Promise<AgentStepExecutionOutcome>
+```
+
+Source: [`packages/core/agent/src/execution.ts`](../../packages/core/agent/src/execution.ts)
 
 <a id="agent-events"></a>
 

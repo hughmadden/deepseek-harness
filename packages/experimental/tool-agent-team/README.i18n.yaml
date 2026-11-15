@@ -9,8 +9,8 @@
   en: 0b01a243291821bc
   zh: 0dadd38d709ae9bd
 /deepseek-ai-dsh-experimental-tool-agent-team/summary:
-  en: cb426055b46b381e
-  zh: dc29d823d44f0c5e
+  en: f9ea7d9901e2abdd
+  zh: 918ff11d8d99a403
 /deepseek-ai-dsh-experimental-tool-agent-team/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -21,11 +21,14 @@
   en: 60ea90ce57cca56f
   zh: 181e48b7d4dcf755
 /deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/smallest-working-example:
-  en: 9af650a79711b3b3
-  zh: 2930360011b544e0
+  en: 380c1f7dba0f406c
+  zh: c7cd7ee3da0ecf70
+/deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/configured-teammate-backends:
+  en: 5fa0d2f69be26fb1
+  zh: f1f272d9db6e330e
 /deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/what-the-model-can-do:
-  en: be42811bbcc3b438
-  zh: 014bd055ca694315
+  en: ab7a6734d4b5893d
+  zh: 6270976c8f8bf76d
 /deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/what-success-and-failure-look-like:
   en: e49a980372c55892
   zh: d4bcdd36278d040d
@@ -36,11 +39,14 @@
   en: 445806c13f887a09
   zh: 8b2b67044abfd65a
 /deepseek-ai-dsh-experimental-tool-agent-team/understand-the-implementation/source-map:
-  en: 29c1bff5023123be
-  zh: 079c4819ec9ef277
+  en: ab22f8841212b4af
+  zh: c4b92dae4c234100
 /deepseek-ai-dsh-experimental-tool-agent-team/understand-the-implementation/policy-and-tools:
-  en: 3e730667f904c7bd
-  zh: 7f48e6c07c615d77
+  en: defde50f47fab320
+  zh: c9139cf3f3aa9b72
+/deepseek-ai-dsh-experimental-tool-agent-team/understand-the-implementation/backend-resolution:
+  en: c596176a37d2af94
+  zh: 1719ec67fdc628ca
 /deepseek-ai-dsh-experimental-tool-agent-team/understand-the-implementation/scoped-registration-and-teardown:
   en: c2b29f27a74c02c0
   zh: 026f2ef93dd604d8
@@ -57,14 +63,14 @@
   en: e8687e69bcdf411d
   zh: 84480d4dd33cf339
 /deepseek-ai-dsh-experimental-tool-agent-team/model-experience/team-policy-and-tools/token-effect:
-  en: 3f49674f937a8ca3
+  en: 973aa32e9fd77a59
   zh: 79d34d605732abb1
 /deepseek-ai-dsh-experimental-tool-agent-team/model-experience/team-policy-and-tools/kv-cache-effect:
   en: 2ba143e89873e768
   zh: 4f09446c0fb13cdb
 /deepseek-ai-dsh-experimental-tool-agent-team/known-limitations-and-deferred-work:
-  en: 945184aa77ac76dd
-  zh: 620b07948615a019
+  en: 6ceb70771105465a
+  zh: 90de85bece4b65d4
 /deepseek-ai-dsh-experimental-tool-agent-team/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

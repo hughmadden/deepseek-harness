@@ -76,6 +76,8 @@ kind: "package-reference"
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+本地提供方可以声明两个执行契约字段。`inheritsParentAgentRoute: false` 使子 Agent 的 `AgentOptions` 不含父级的 provider、model 与 reasoning-effort 路由，并要求 `capabilities.agentOptions: false`；持久化的子会话在冷恢复时不携带路由，过期的带路由 descriptor 会被拒绝。`requiresAgentStepExecutor: true` 会在子 setup 期间校验所选 Agent preset 已挂载 `agentStepExecutor`；否则创建以 `EXECUTOR_UNAVAILABLE` 失败，而不是运行默认模型循环。两个字段都是提供方静态字段，不是每次调用的选项。
+
 
 <details>
 <summary>实现细节——点击展开</summary>

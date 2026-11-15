@@ -3,15 +3,27 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { TeamTaskId } from '@deepseek-ai/dsh-experimental-agent-team'
+import type {} from '@deepseek-ai/dsh-subagent'
+import { TeamError, TeamTaskId } from '@deepseek-ai/dsh-experimental-agent-team'
 import type { TeamMemberView } from '@deepseek-ai/dsh-experimental-agent-team'
+import type { TeamNativeTool } from '@deepseek-ai/dsh-experimental-agent-team/native-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferValue, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import {
+  assertBackendAvailable,
+  backendGuidance,
+  TeamBackendConfig,
+  resolveConfig,
+  resolveSpawnContext,
+  type ResolvedConfig,
+  type ResolvedTeamBackend,
+  type TeamBackend,
+} from './backends.ts'
 
 /** Cordis plugin name. */
 export const name = 'tool-agent-team'
 /** Services required by the Team tool plugin. */
-export const inject = ['agents', 'agentTeams', 'tools', 'systemPrompt']
+export const inject = ['agents', 'agentTeams', 'tools', 'systemPrompt', 'subagents']
 
 /** Tool routing configuration. */
 export interface Config {
@@ -21,6 +33,12 @@ export interface Config {
   readonly freshProvider?: string
   /** Continuable-subagent provider used for completed-prefix fork teammates. */
   readonly forkProvider?: string
+  /**
+   * Host-configured teammate backends keyed by model-facing alias. An alias
+   * names a registered provider plus optional child composition; the model
+   * selects only the alias and never an executable, account, or path.
+   */
+  readonly backends?: Readonly<Record<string, TeamBackend>>
 }
 
 /** Loader schema for the opt-in Team tool plugin. */
@@ -28,6 +46,7 @@ export const Config: z<Config> = z.object({
   interrupt: z.boolean().default(true),
   freshProvider: z.string().default('spawn'),
   forkProvider: z.string().default('fork'),
+  backends: z.dict(TeamBackendConfig).default({}),
 })
 
 /** Model-facing collaboration guidance shared by Lead and teammates. */
@@ -164,8 +183,105 @@ function callingAgent(agent: Agent | undefined, toolName: string): Agent {
   return agent
 }
 
+/** Model-facing description of the Lead-only creation tool. */
+const SPAWN_DESCRIPTION = 'Create one named, durable teammate. Only the Team Lead may call this tool.'
+
+/** Parameters accepted by the default creation tool, which uses the configured providers. */
+const SPAWN_PARAMETERS = {
+  name: { type: 'string', required: true, description: 'Unique lower-kebab-case teammate name.' },
+  description: { type: 'string', required: true, description: 'Short description of the delegated responsibility.' },
+  prompt: { type: 'string', required: true, description: 'Complete initial task for the teammate.' },
+  context: {
+    type: 'string',
+    enum: ['fresh', 'fork'],
+    description: 'fresh starts without Lead history; fork inherits completed Lead turns. Defaults to fresh.',
+  },
+} as const
+
+/** Host tool parameters for spawn_teammate, including the backend selector when configured. */
+function spawnParameters(config: ResolvedConfig) {
+  return {
+    ...SPAWN_PARAMETERS,
+    ...config.backends.size === 0 ? {} : {
+      backend: {
+        type: 'string' as const,
+        enum: [...config.backends.keys()],
+        description: backendGuidance(config.backends),
+      },
+    },
+  }
+}
+
+/** One typed creation request after model argument validation. */
+interface SpawnArguments {
+  readonly name: string
+  readonly description: string
+  readonly prompt: string
+  readonly context?: 'fresh' | 'fork'
+  readonly backend?: string
+}
+
+/** Resolve one configured backend alias or fail loud with the configured choices. */
+function requireBackend(config: ResolvedConfig, alias: string): ResolvedTeamBackend {
+  const backend = config.backends.get(alias)
+  if (backend === undefined) {
+    const available = [...config.backends.keys()].join(', ')
+    throw new TeamError(
+      `unknown teammate backend "${alias}"; configured backends are ${available}`,
+      'TEAM_BACKEND_UNKNOWN',
+    )
+  }
+  return backend
+}
+
+/** Run one creation request through the selected backend and default providers. */
+async function runSpawn(
+  ctx: Context,
+  agent: Agent,
+  config: ResolvedConfig,
+  args: SpawnArguments,
+  signal: AbortSignal,
+): Promise<InferValue<typeof SPAWN_VALUE_SCHEMA>> {
+  // Authorize before consulting host backend configuration: a non-Lead caller
+  // must receive the authority denial, not a probe of configured aliases.
+  if (ctx.agentTeams.membership(agent).role !== 'lead') {
+    throw new TeamError('only the Team Lead can create teammates', 'TEAM_LEAD_REQUIRED')
+  }
+  const backend = args.backend === undefined ? undefined : requireBackend(config, args.backend)
+  const context = resolveSpawnContext(args.context, backend)
+  if (backend !== undefined) assertBackendAvailable(ctx.subagents, backend, context)
+  const result = await ctx.agentTeams.spawnTeammate(agent, {
+    name: args.name,
+    description: args.description,
+    prompt: [{ type: 'text', text: args.prompt }],
+    context,
+    provider: backend?.provider ?? (context === 'fork' ? config.forkProvider : config.freshProvider),
+    ...backend?.agentPreset === undefined ? {} : { agentPreset: backend.agentPreset },
+    ...backend?.agentOptions === undefined ? {} : { agentOptions: backend.agentOptions },
+    signal,
+  })
+  return { member: modelMember(result.member) }
+}
+
+/** Parameters of the compare-and-set task mutation tool. */
+const UPDATE_TASK_PARAMETERS = {
+  task_id: { type: 'string', required: true, description: 'Shared task id.' },
+  expected_revision: { type: 'integer', required: true, description: 'Current task revision used as the CAS precondition.' },
+  action: {
+    type: 'string',
+    required: true,
+    enum: ['claim', 'release', 'edit', 'set_dependencies', 'complete', 'reopen', 'reassign', 'delete'],
+    description: 'Task transition to apply.',
+  },
+  subject: { type: 'string', description: 'Replacement title for edit.' },
+  description: { type: 'string', description: 'Replacement details for edit.' },
+  blocked_by: { type: 'array', items: { type: 'string' }, description: 'Complete blocker list for set_dependencies.' },
+  write_scopes: { type: 'array', items: { type: 'string' }, description: 'Replacement advisory write scopes for edit.' },
+  owner: { type: 'string', description: 'Member target from spawn_teammate or list_agents for Lead-only reassign; omit to unassign.' },
+} as const
+
 /** Register the complete Team tool set in one exact Agent scope. */
-function install(agent: Agent, ctx: Context, config: Required<Config>): () => void {
+function install(agent: Agent, ctx: Context, config: ResolvedConfig): () => void {
   const scoped = agent.ctx
   const disposers: Array<() => unknown> = []
   const register = (disposer: () => unknown): void => { disposers.push(disposer) }
@@ -191,30 +307,17 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
 
     register(scoped.tools.register(defineTool({
       name: 'spawn_teammate',
-      description: 'Create one named, durable teammate. Only the Team Lead may call this tool.',
-      parameters: {
-        name: { type: 'string', required: true, description: 'Unique lower-kebab-case teammate name.' },
-        description: { type: 'string', required: true, description: 'Short description of the delegated responsibility.' },
-        prompt: { type: 'string', required: true, description: 'Complete initial task for the teammate.' },
-        context: {
-          type: 'string',
-          enum: ['fresh', 'fork'],
-          description: 'fresh starts without Lead history; fork inherits completed Lead turns. Defaults to fresh.',
-        },
-      },
+      description: SPAWN_DESCRIPTION,
+      parameters: spawnParameters(config),
       output: jsonOutput(SPAWN_VALUE_SCHEMA),
       async execute(args, exec) {
-        const agent = callingAgent(exec.agent, 'spawn_teammate')
-        const context = args.context ?? 'fresh'
-        const result = await ctx.agentTeams.spawnTeammate(agent, {
-          name: args.name,
-          description: args.description,
-          prompt: [{ type: 'text', text: args.prompt }],
-          context,
-          provider: context === 'fork' ? config.forkProvider : config.freshProvider,
-          signal: exec.signal,
-        })
-        return { member: modelMember(result.member) }
+        return await runSpawn(
+          ctx,
+          callingAgent(exec.agent, 'spawn_teammate'),
+          config,
+          args,
+          exec.signal,
+        )
       },
     })))
 
@@ -369,21 +472,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
     register(scoped.tools.register(defineTool({
       name: 'team_task_update',
       description: 'Compare-and-set a shared task action using the latest revision from team_task_get or team_task_list.',
-      parameters: {
-        task_id: { type: 'string', required: true, description: 'Shared task id.' },
-        expected_revision: { type: 'integer', required: true, description: 'Current task revision used as the CAS precondition.' },
-        action: {
-          type: 'string',
-          required: true,
-          enum: ['claim', 'release', 'edit', 'set_dependencies', 'complete', 'reopen', 'reassign', 'delete'],
-          description: 'Task transition to apply.',
-        },
-        subject: { type: 'string', description: 'Replacement title for edit.' },
-        description: { type: 'string', description: 'Replacement details for edit.' },
-        blocked_by: { type: 'array', items: { type: 'string' }, description: 'Complete blocker list for set_dependencies.' },
-        write_scopes: { type: 'array', items: { type: 'string' }, description: 'Replacement advisory write scopes for edit.' },
-        owner: { type: 'string', description: 'Member target from spawn_teammate or list_agents for Lead-only reassign; omit to unassign.' },
-      },
+      parameters: UPDATE_TASK_PARAMETERS,
       output: jsonOutput(TASK_VIEW_SCHEMA),
       async execute(args, exec) {
         return await ctx.agentTeams.updateTask(callingAgent(exec.agent, 'team_task_update'), {
@@ -407,19 +496,161 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
   }
 }
 
+/** One host tool parameter declaration, as accepted by `defineTool`. */
+interface HostParameterSpec {
+  readonly type: string
+  readonly required?: boolean
+  readonly description?: string
+  readonly enum?: readonly string[]
+  readonly items?: { readonly type: string }
+}
+
+/**
+ * Convert one host tool parameter map into the object-rooted JSON Schema a
+ * native runtime expects.
+ * @param parameters - host tool parameters.
+ * @returns object-rooted JSON Schema for the same input.
+ */
+function nativeInputSchema(
+  parameters: Readonly<Record<string, HostParameterSpec>>,
+): Readonly<Record<string, unknown>> {
+  const properties: Record<string, unknown> = {}
+  const required: string[] = []
+  for (const [name, spec] of Object.entries(parameters)) {
+    properties[name] = {
+      type: spec.type,
+      ...spec.description === undefined ? {} : { description: spec.description },
+      ...spec.enum === undefined ? {} : { enum: [...spec.enum] },
+      ...spec.items === undefined ? {} : { items: { type: spec.items.type } },
+    }
+    if (spec.required === true) required.push(name)
+  }
+  return { type: 'object', additionalProperties: false, properties, required }
+}
+
+/** Read one required string field from native Lead tool input. */
+function nativeString(input: Readonly<Record<string, unknown>>, toolName: string, key: string): string {
+  const value = input[key]
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new TeamError(`${toolName}: "${key}" must be a non-empty string`, 'TEAM_INVALID_ARGUMENT')
+  }
+  return value
+}
+
+/** Read one optional native Lead tool field without trusting its runtime type. */
+function nativeOptional(input: Readonly<Record<string, unknown>>, key: string): unknown {
+  return input[key]
+}
+
+/** Validate one native spawn input object. */
+function nativeSpawnArguments(
+  input: Readonly<Record<string, unknown>>,
+): SpawnArguments {
+  const name = nativeString(input, 'spawn_teammate', 'name')
+  const description = nativeString(input, 'spawn_teammate', 'description')
+  const prompt = nativeString(input, 'spawn_teammate', 'prompt')
+  const context = nativeOptional(input, 'context')
+  if (context !== undefined && context !== 'fresh' && context !== 'fork') {
+    throw new TeamError('spawn_teammate: "context" must be fresh or fork', 'TEAM_INVALID_ARGUMENT')
+  }
+  const backend = nativeOptional(input, 'backend')
+  if (backend !== undefined && typeof backend !== 'string') {
+    throw new TeamError('spawn_teammate: "backend" must be a configured alias string', 'TEAM_INVALID_ARGUMENT')
+  }
+  return { name, description, prompt, ...context === undefined ? {} : { context }, ...backend === undefined ? {} : { backend } }
+}
+
+/**
+ * Project the host-owned Lead-only tools for one exact live Lead Agent.
+ *
+ * The creation tool forwards to the same backend-alias dispatcher the host tool
+ * uses, so a native Lead selects only a configured alias and never a provider
+ * executable, account, or path. Both tools preserve TeamService authorization.
+ * @param ctx - context carrying the Team service.
+ * @param config - resolved host backend configuration.
+ * @param agent - exact live Agent whose Team role is checked here.
+ * @returns the Lead-only tools, or empty for a teammate/non-Team Agent.
+ */
+function nativeLeadTools(
+  ctx: Context,
+  config: ResolvedConfig,
+  agent: Agent,
+  active: () => boolean,
+): readonly TeamNativeTool[] {
+  if (ctx.agentTeams.tryMembership(agent)?.role !== 'lead') return []
+  /** Refuse retained descriptors once this contribution generation is unloaded or replaced. */
+  const assertActive = (): void => {
+    if (!active()) {
+      throw new TeamError('native Team Lead tools are no longer active', 'TEAM_DISPOSED')
+    }
+  }
+  const tools: TeamNativeTool[] = [
+    {
+      name: 'spawn_teammate',
+      description: SPAWN_DESCRIPTION,
+      inputSchema: nativeInputSchema(spawnParameters(config)),
+      async handler(input, { signal }) {
+        assertActive()
+        signal.throwIfAborted()
+        // native runtime input crosses an MCP JSON boundary the static type cannot guarantee.
+        // oxlint-disable-next-line typescript/no-unnecessary-condition
+        if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+          throw new TeamError('spawn_teammate: arguments must be a JSON object', 'TEAM_INVALID_ARGUMENT')
+        }
+        const result = await runSpawn(ctx, agent, config, nativeSpawnArguments(input), signal)
+        return JSON.stringify(result)
+      },
+    },
+  ]
+  if (config.interrupt) {
+    tools.push({
+      name: 'interrupt_agent',
+      description: "Interrupt one teammate's current turn while preserving its pending inbox. Team Lead only.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          target: { type: 'string', description: 'Teammate target returned by spawn_teammate or list_agents.' },
+        },
+        required: ['target'],
+      },
+      handler(input, { signal }) {
+        return Promise.resolve().then(() => {
+          assertActive()
+          signal.throwIfAborted()
+          // native runtime input crosses an MCP JSON boundary the static type cannot guarantee.
+          // oxlint-disable-next-line typescript/no-unnecessary-condition
+          if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+            throw new TeamError('interrupt_agent: arguments must be a JSON object', 'TEAM_INVALID_ARGUMENT')
+          }
+          return JSON.stringify(ctx.agentTeams.interrupt(agent, nativeString(input, 'interrupt_agent', 'target')))
+        })
+      },
+    })
+  }
+  return tools
+}
+
 /** Install Team tools in every live or subsequently published Team member scope. */
 export function apply(ctx: Context, config: Config = {}): void {
-  const resolved: Required<Config> = {
-    interrupt: config.interrupt ?? true,
-    freshProvider: config.freshProvider ?? 'spawn',
-    forkProvider: config.forkProvider ?? 'fork',
-  }
+  const resolved = resolveConfig(config)
   const installed = new Map<Agent, () => void>()
   const maybeInstall = (agent: Agent): void => {
     if (installed.has(agent) || ctx.agentTeams.tryMembership(agent) === undefined) return
     installed.set(agent, install(agent, ctx, resolved))
   }
   for (const agent of ctx.agents.list()) maybeInstall(agent)
+  // A native Lead runs the same Team service as a host Lead; provide the
+  // Lead-only creation/interruption tools to the shared native projection. The
+  // contribution lives in this plugin because it owns backend alias dispatch.
+  // Retained descriptors compare their own generation with the currently
+  // provided function, so unloading or HMR-replacing this plugin revokes them
+  // instead of letting stale aliases or handlers outlive the provider.
+  const generation = {
+    forAgent: (agent: Agent): readonly TeamNativeTool[] =>
+      nativeLeadTools(ctx, resolved, agent, () => ctx.get('teamNativeLeadTools') === generation),
+  }
+  ctx.provide('teamNativeLeadTools', generation)
   ctx.on('agent/created', ({ agent }) => { maybeInstall(agent) })
   ctx.on('agent/disposed', ({ agent }) => {
     installed.get(agent)?.()

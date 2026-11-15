@@ -34,9 +34,12 @@ import { isAdjacentAgentSendMessageTool } from './internal.ts'
 import type { ActivationObserver } from './lifecycle.ts'
 import type {
   ContinuableCreateRequest, ContinuableCreateSpec, SubagentInterruptAuthority,
-  SubagentActivationSpec, SubagentActivation, SubagentStartRequest, SubagentRun,
+  SubagentActivationSpec, SubagentActivation, SubagentProvider, SubagentStartRequest, SubagentRun,
   SubagentSendMessageOptions, SubagentResult, ResolvedSubagentStartRequest,
 } from './types.ts'
+// Type-only: make `ctx.get('agentPresets')` resolve to the preset roster for
+// creation-time step-executor validation; the service is optional.
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { attachStructuredRuntime } from './structured.ts'
 import type { StructuredAttachment } from './structured.ts'
 import type { SubagentDelivery } from './control-types.ts'
@@ -61,6 +64,8 @@ interface SubagentHost {
   startExternal(name: string, request: ResolvedSubagentStartRequest): Promise<SubagentRun>
   /** Resolve one provider's detached continuable-creation contribution. */
   prepareContinuable(name: string, request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>
+  /** Resolve a registered provider for creation-time capability validation. */
+  provider(name: string): SubagentProvider | undefined
   /** Build the lifecycle observer for one Activation residency epoch. */
   observeActivation(provider: string, childId: SessionId, parent: Agent): ActivationObserver
 }
@@ -98,6 +103,8 @@ type MaterializeInputs = MaterializeBase & (
     agentOptions: AgentOptions
     composition: ChildComposition
     outputSchema?: ObjectJsonSchema | undefined
+    /** Validate that the child's preset mounted an agent step executor before admission. */
+    requireAgentStepExecutor?: boolean | undefined
   }
   | { kind: 'external'; start: (signal: AbortSignal) => Promise<SubagentRun> }
 )
@@ -385,9 +392,18 @@ export class SubagentManager {
     const childId = spec.childId ?? brandString<SessionId>(randomUUID())
     this.assertChildIdAvailable(childId)
     const childDepth = resolveChildDepth(parent, request.maxDepth)
+    const provider = this.host.provider(spec.provider)
+    if (provider === undefined) {
+      throw new SubagentError(`subagent provider "${spec.provider}" is not registered`, 'UNSUPPORTED_CAPABILITY')
+    }
     // Snapshot before any await: invalid descriptor JSON rejects the call
     // before a child exists, and the detached value is what reaches the log.
-    const agentOptions = resolveChildAgentOptions(parent, request.agentOptions, childDepth)
+    const agentOptions = resolveChildAgentOptions(
+      parent,
+      request.agentOptions,
+      childDepth,
+      provider.inheritsParentAgentRoute !== false,
+    )
     const agentProvider = agentOptions.provider
     const agentModel = agentOptions.model
     const agentReasoningEffort = agentOptions.reasoningEffort
@@ -452,6 +468,7 @@ export class SubagentManager {
           signal: spec.signal,
           delivery: spec.delivery,
           outputSchema: spec.request.outputSchema,
+          ...provider.requiresAgentStepExecutor === true ? { requireAgentStepExecutor: true } : {},
         })
         established = activation
         const child = requireLocalActivation(activation).handle.agent
@@ -894,7 +911,18 @@ export class SubagentManager {
           await workingDirectory.set(child, create.cwd, inputs.signal)
         }
         if (inputs.composition.agentPreset === undefined) await applyChildComposition(childCtx, parent, inputs.composition)
+        if (inputs.requireAgentStepExecutor === true) this.assertAgentStepExecutor(child)
         if (inputs.outputSchema !== undefined) {
+          // A provider may advertise structured output while its preset resolves
+          // an external step executor that cannot submit StructuredOutput. That
+          // mismatch is rejected at the earliest resolved executor, without
+          // forcing every route-free provider into the native capability pair.
+          if (this.ctx.get('agentPresets')?.serviceFor(child, 'agentStepExecutor') !== undefined) {
+            throw new SubagentError(
+              `subagent "${child.id}" preset resolves agentStepExecutor, which cannot serve structured output`,
+              'EXECUTOR_OUTPUT_SCHEMA_UNSUPPORTED',
+            )
+          }
           structured = attachStructuredRuntime(childCtx, inputs.outputSchema, () =>
             this.resident.get(childId)?.ownedChildren.size === 0
             && child.inbox.nextStep.length === 0
@@ -1373,6 +1401,17 @@ export class SubagentManager {
         'NOT_RESUMABLE',
       )
     }
+    const provider = this.host.provider(descriptor.provider)
+    // A provider that owns its own execution route must not resume a
+    // descriptor that still carries a DSH model route; that state cannot
+    // describe a valid native child.
+    if (provider?.inheritsParentAgentRoute === false
+      && (descriptor.agentProvider !== undefined || descriptor.agentModel !== undefined)) {
+      throw new SubagentError(
+        `subagent "${childId}" has a persisted DSH model route but provider "${descriptor.provider}" does not inherit one; refusing to resume`,
+        'NOT_RESUMABLE',
+      )
+    }
     let activation: Activation
     try {
       const independentlySelected = hasIndependentPresetSelection(ownEvents)
@@ -1394,6 +1433,7 @@ export class SubagentManager {
         },
         composition: { agentPreset: agentPreset ?? undefined, persona: descriptor.persona, toolFilter: descriptor.toolFilter },
         signal: options.signal,
+        ...provider?.requiresAgentStepExecutor === true ? { requireAgentStepExecutor: true } : {},
       })
     } catch (error: unknown) {
       options.signal.throwIfAborted()
@@ -1401,6 +1441,22 @@ export class SubagentManager {
       throw new SubagentError(`subagent "${childId}" is unavailable`, 'NOT_RESUMABLE', { cause: error })
     }
     return await this.submitMaterialized(activation, content, options, parent)
+  }
+
+  /**
+   * Require the child's preset composition to provide a step executor. A
+   * provider that owns native execution declares this requirement so child
+   * creation fails visibly instead of running the default DSH model loop.
+   * @param child - the materialized child whose preset just mounted.
+   * @throws {SubagentError} when the preset-scoped executor is unavailable.
+   */
+  private assertAgentStepExecutor(child: Agent): void {
+    const presets = this.ctx.get('agentPresets')
+    if (presets?.serviceFor(child, 'agentStepExecutor') !== undefined) return
+    throw new SubagentError(
+      `subagent "${child.id}" requires its Agent preset to provide agentStepExecutor; refusing to fall back to the default model loop`,
+      'EXECUTOR_UNAVAILABLE',
+    )
   }
 
   /** Admit a materialized child, commit its creation fact, and release it on failure. */

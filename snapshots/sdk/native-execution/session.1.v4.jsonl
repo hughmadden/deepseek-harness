@@ -1,0 +1,32 @@
+{"type":"session","version":4,"id":"{{session:2}}","createdAt":1794745184669,"cwd":"{{cwd}}","parentSession":"{{session:1}}","isSeeded":false,"origin":"subagent","delegationDepth":1,"agentPreset":"native-fixture-claude"}
+{"type":"agent-preset/selected","data":{"agentPreset":"native-fixture-claude"}}
+{"type":"subagent/descriptor","data":{"version":3,"mode":"continuable","provider":"spawn-native","label":"Native member for the keyless SDK snapshot."}}
+{"type":"sandbox/mode","data":{"mode":"workspace-write","source":"delegation"}}
+{"type":"approval/policy","data":{"policy":"never","source":"delegation"}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","text":"NATIVE_MEMBER_T1"}],"source":{"kind":"user"},"role":"user","id":"{{message:21}}"}]}}
+{"type":"turn/start","data":{"turn":1}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"removedCount":1,"inserted":[]}}
+{"type":"step/start","data":{"turn":1,"step":1}}
+{"type":"user/message","data":{"content":[{"type":"text","text":"NATIVE_MEMBER_T1"}],"source":{"kind":"user"},"role":"user","id":"{{message:21}}"},"surfaceOp":"append"}
+{"type":"session/title","data":{"title":"NATIVE_MEMBER_T1","messageSeqs":[8],"source":{"kind":"fallback"}}}
+{"type":"native/agent-binding","data":{"version":1,"runtime":"claude","instance":"native-fixture","nativeSessionId":"{{id:1}}","executable":"/native-fixture/scripted-oar","configDir":"/native-fixture/.claude","permissionMode":"dontAsk","userConfiguration":"exclude"}}
+{"type":"native/system-instruction","data":{"version":1,"turn":1,"step":1,"systemPrompt":"You are teammate \"native-member\".\nYour Team Lead is named \"lead\".\nTo message your Team Lead, use send_message with target \"lead\".","instructions":"Agent Teams is available in this session\n\nThe Team Lead and all teammates share the same working directory and filesystem. Edits are immediately visible to every member. Split write work into disjoint scopes, record expected write scopes on shared tasks, and use task dependencies when work must be ordered. Write-scope overlap is advisory, not a lock.\n\nRead and edit files directly. If a file operation reports a stale version, read the current file, rebase the intended change onto it, and retry. Bash, formatters, code generators, and scripts are not fully protected by the filesystem version guard; coordinate them explicitly and let the Team Lead review the final diff and run the tests.\n\nYour Team Lead is named \"lead\". Only the Lead creates and interrupts teammates. Use send_message to reach a peer by the target returned from list_agents. A running target receives a message at the nearest step boundary; an inactive target starts or resumes a turn. A successful send does not mean the recipient has processed it. Use the shared task board: team_task_create, team_task_list, team_task_get, then team_task_update with the current revision. Task readiness never starts an owner. Before wait_agent, use list_agents and make sure another required member is running or provisioning; use send_message first when the required member is inactive. wait_agent observes only changes after that call starts and never wakes a member."}}
+{"type":"native/input-dispatch","data":{"version":1,"messageId":"{{message:21}}","state":"dispatching"}}
+{"type":"native/input-dispatch","data":{"version":1,"messageId":"{{message:21}}","state":"accepted","nativeInputId":"{{id:2}}"}}
+{"type":"agent/inbox/spliced","data":{"target":"next-step","start":0,"inserted":[{"content":[{"type":"text","text":"Team message from lead:"},{"type":"text","text":"NATIVE_MEMBER_T2"}],"source":{"kind":"agent-message","form":"relay","senderSessionId":"{{session:1}}"},"role":"user","id":"{{message:22}}"}]}}
+{"type":"agent/inbox/spliced","data":{"target":"next-step","start":0,"removedCount":1,"inserted":[]}}
+{"type":"user/message","data":{"content":[{"type":"text","text":"Team message from lead:"},{"type":"text","text":"NATIVE_MEMBER_T2"}],"source":{"kind":"agent-message","form":"relay","senderSessionId":"{{session:1}}"},"role":"user","id":"{{message:22}}"},"surfaceOp":"append"}
+{"type":"native/input-dispatch","data":{"version":1,"messageId":"{{message:22}}","state":"dispatching"}}
+{"type":"native/input-dispatch","data":{"version":1,"messageId":"{{message:22}}","state":"accepted"}}
+{"type":"agent/inbox/spliced","data":{"target":"next-step","start":0,"inserted":[{"content":[{"type":"text","text":"Team message from lead:"},{"type":"text","text":"NATIVE_MEMBER_MIDTURN"}],"source":{"kind":"agent-message","form":"relay","senderSessionId":"{{session:1}}"},"role":"user","id":"{{message:23}}"}]}}
+{"type":"agent/inbox/spliced","data":{"target":"next-step","start":0,"removedCount":1,"inserted":[]}}
+{"type":"user/message","data":{"content":[{"type":"text","text":"Team message from lead:"},{"type":"text","text":"NATIVE_MEMBER_MIDTURN"}],"source":{"kind":"agent-message","form":"relay","senderSessionId":"{{session:1}}"},"role":"user","id":"{{message:23}}"},"surfaceOp":"append"}
+{"type":"native/input-dispatch","data":{"version":1,"messageId":"{{message:23}}","state":"dispatching"}}
+{"type":"native/input-dispatch","data":{"version":1,"messageId":"{{message:23}}","state":"accepted"}}
+{"type":"agent/inbox/spliced","data":{"target":"next-step","start":0,"inserted":[{"content":[{"type":"text","text":"Team message from lead:"},{"type":"text","text":"NATIVE_MEMBER_LONG"}],"source":{"kind":"agent-message","form":"relay","senderSessionId":"{{session:1}}"},"role":"user","id":"{{message:24}}"}]}}
+{"type":"agent/inbox/spliced","data":{"target":"next-step","start":0,"removedCount":1,"inserted":[]}}
+{"type":"user/message","data":{"content":[{"type":"text","text":"Team message from lead:"},{"type":"text","text":"NATIVE_MEMBER_LONG"}],"source":{"kind":"agent-message","form":"relay","senderSessionId":"{{session:1}}"},"role":"user","id":"{{message:24}}"},"surfaceOp":"append"}
+{"type":"native/input-dispatch","data":{"version":1,"messageId":"{{message:24}}","state":"dispatching"}}
+{"type":"native/input-dispatch","data":{"version":1,"messageId":"{{message:24}}","state":"accepted"}}
+{"type":"step/end","data":{"turn":1,"step":1}}
+{"type":"turn/end","data":{"turn":1,"reason":{"kind":"aborted","reason":{"kind":"parent"}}}}

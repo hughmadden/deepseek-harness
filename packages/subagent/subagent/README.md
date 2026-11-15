@@ -77,6 +77,8 @@ Starting without the `agents` service rejects with `CONTINUATION_UNAVAILABLE`; a
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+A local provider can declare two execution-contract fields. `inheritsParentAgentRoute: false` keeps the child's `AgentOptions` free of the parent's provider, model, and reasoning-effort route and requires `capabilities.agentOptions: false`; a persisted child then carries no route across cold resume, and a stale routable descriptor is refused. `requiresAgentStepExecutor: true` validates during child setup that the selected Agent preset mounts `agentStepExecutor`; otherwise creation fails with `EXECUTOR_UNAVAILABLE` instead of running the default model loop. Both fields are provider-static, not per-call options.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

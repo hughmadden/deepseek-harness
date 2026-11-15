@@ -1435,8 +1435,8 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-experimental-tool-agent-team`
 
-- `inject`: `agents` · `agentTeams` · `tools` · `systemPrompt`
-- `source`: [`packages/experimental/tool-agent-team/src/index.ts:17`](../packages/experimental/tool-agent-team/src/index.ts)
+- `inject`: `agents` · `agentTeams` · `tools` · `systemPrompt` · `subagents`
+- `source`: [`packages/experimental/tool-agent-team/src/index.ts:29`](../packages/experimental/tool-agent-team/src/index.ts)
 
 ```ts config-catalog
 /** Tool routing configuration. */
@@ -1447,6 +1447,38 @@ export interface Config {
   readonly freshProvider?: string
   /** Continuable-subagent provider used for completed-prefix fork teammates. */
   readonly forkProvider?: string
+  /**
+   * Host-configured teammate backends keyed by model-facing alias. An alias
+   * names a registered provider plus optional child composition; the model
+   * selects only the alias and never an executable, account, or path.
+   */
+  readonly backends?: Readonly<Record<string, TeamBackend>>
+}
+
+/** One host-configured teammate backend selected by its alias. */
+export interface TeamBackend {
+  /** Registered `ctx.subagents` provider that starts the teammate. */
+  readonly provider: string
+  /** Agent Preset id selected for the child; omission inherits the Lead's composition. */
+  readonly agentPreset?: string
+  /** Context this alias starts. An explicit conflicting request is rejected, never silently overridden. */
+  readonly context?: 'fresh' | 'fork'
+  /** Host description shown in the creation tool's backend guidance. */
+  readonly description?: string
+  /**
+   * Bound route for a real registered DSH provider/model. Omit for native
+   * executor backends whose runtime owns its own session route.
+   */
+  readonly agentOptions?: Readonly<{
+    /** Registered DSH provider route for the child Agent; paired with `model`. */
+    readonly provider?: string
+    /** Model id interpreted by the selected DSH provider adapter. */
+    readonly model?: string
+    /** Adapter-owned reasoning effort for the selected route. */
+    readonly reasoningEffort?: string
+    /** Maximum output tokens for each conversation-model request. */
+    readonly maxTokens?: number
+  }>
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-tool-agent-team -->
@@ -3778,10 +3810,23 @@ export interface Config {
 - `source`: [`packages/subagent/subagent-spawn-in-process/src/index.ts:23`](../packages/subagent/subagent-spawn-in-process/src/index.ts)
 
 ```ts config-catalog
-/** Config: the registry name to register the provider under. */
+/** Config: the registry name and the child execution contract for this instance. */
 export interface Config {
   /** Provider name on `ctx.subagents` (default `spawn`). */
   providerName: string
+  /**
+   * Whether a child inherits the parent's DSH provider/model route. Defaults
+   * to true. A native-execution child sets false and receives its execution
+   * from its Agent preset; it then accepts no `agentOptions`.
+   */
+  inheritsParentAgentRoute?: boolean
+  /**
+   * Whether every child requires its Agent preset to mount an
+   * `agentStepExecutor` before the initial prompt is admitted. Defaults to
+   * false. A provider that sets true also refuses structured output, which the
+   * native step executor cannot satisfy.
+   */
+  requiresAgentStepExecutor?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-spawn-in-process -->

@@ -1,0 +1,30 @@
+{
+  "finalResponses": [
+    "ROOT_T1_OK",
+    "ROOT_T2_OK"
+  ],
+  "memberTools": [
+    "send_message",
+    "list_agents",
+    "wait_agent",
+    "team_task_create",
+    "team_task_list",
+    "team_task_get",
+    "team_task_update"
+  ],
+  "memberPhases": [
+    "member-t1-tools",
+    "member-t1-sent",
+    "member-t1-done",
+    "member-t2-started",
+    "member-t2-steered",
+    "member-t2-done",
+    "member-t3-started",
+    "member-t3-aborted"
+  ],
+  "nativeSessionIds": 1,
+  "childHasDshModelRequest": false,
+  "turnEndReasons": [
+    "aborted"
+  ]
+}

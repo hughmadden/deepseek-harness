@@ -1,0 +1,4 @@
+# Replay reuses the staged Lead model and the scripted OAR boundary from
+# cordis.yml, so this authored scenario makes no real model request and needs no
+# llm-replay rows. The corpus patch order still requires a replay overlay.
+[]

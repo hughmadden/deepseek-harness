@@ -84,6 +84,8 @@ The `agent/*` events let plugins act on live work without depending on the loop 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+This package also defines the scoped per-Agent step-executor extension: `AgentStepExecutor`, `AgentStepExecutionInput`, `ClaimedNextStep`, and `AgentStepExecutionOutcome` in [`src/execution.ts`](src/execution.ts). A preset-scoped `agentStepExecutor` runs one claimed step outside the DSH model loop while the Agent contract here still owns identity, the durable inbox, status, cancellation, and teardown; the loop resolves it through the preset registry and never from the host realm. The preset registry shares one service instance across every Agent selecting that preset, so an external executor keeps its activation state per exact Agent and disposes it with the Agent scope.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

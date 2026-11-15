@@ -216,6 +216,7 @@ export class SubagentRuntime extends TypertRemoteService {
           return provider.start(request)
         },
         prepareContinuable: (name, request) => this.prepareContinuable(name, request),
+        provider: name => this.providers.get(name),
         observeActivation: (provider, childId, parent) => this.observeActivation(provider, childId, parent),
       }, () => this.config.maxActiveSubagents.get())
       this.manager = manager
@@ -550,6 +551,18 @@ export class SubagentRuntime extends TypertRemoteService {
     const name = provider.name
     if (provider.start === undefined && provider.prepareContinuable === undefined) {
       throw new SubagentError(`subagent provider "${name}" must implement start or prepareContinuable`, 'UNSUPPORTED_CAPABILITY')
+    }
+    if (provider.requiresAgentStepExecutor === true && provider.prepareContinuable === undefined) {
+      throw new SubagentError(
+        `subagent provider "${name}" requires an agent step executor but does not create local children`,
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
+    if (provider.inheritsParentAgentRoute === false && provider.capabilities.agentOptions) {
+      throw new SubagentError(
+        `subagent provider "${name}" does not inherit a parent route, so it cannot accept agentOptions`,
+        'UNSUPPORTED_CAPABILITY',
+      )
     }
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous disposer
     return this.ctx.effect(function* (this: SubagentRuntime) {

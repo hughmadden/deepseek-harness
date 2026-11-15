@@ -228,4 +228,25 @@ tryMembership(agent: Agent): TeamMembership | undefined
 Types: [Agent](core.md)
 
 Source: [`packages/experimental/agent-team/src/index.ts`](../../packages/experimental/agent-team/src/index.ts)
+
+<a id="ctxteamnativeleadtools--teamnativeleadtools"></a>
+
+### `ctx.teamNativeLeadTools` — `TeamNativeLeadTools`
+
+Host-owned Lead-only native Team tools contributed by the plugin that owns backend-alias dispatch.
+
+The capability is potentially unmounted: consumers read it with `ctx.get('teamNativeLeadTools')` and treat absence as "no Lead-only native tools". The provider owns the plain object and fences retained handlers to its exact generation identity, so unloading or replacing the provider revokes descriptors from an earlier generation.
+
+```ts cordis-catalog
+/**
+ * Project the Lead-only tools for one exact live Agent.
+ * @param agent - exact live Agent whose Team role selects the tool subset.
+ * @returns the Lead-only tools, or empty when the Agent is not a live Lead.
+ */
+forAgent(agent: Agent): readonly TeamNativeTool[]
+```
+
+Types: [Agent](core.md)
+
+Source: [`packages/experimental/agent-team/src/native-tools.ts`](../../packages/experimental/agent-team/src/native-tools.ts)
 <!-- END GENERATED cordis-surface -->

@@ -116,6 +116,19 @@ RECOVERY_PROMPT = "Run three todo updates; the scheduler will reject the second 
 RECOVERY_CONTINUE_PROMPT = "Continue after the scheduler failure without repeating any tools."
 RECOVERY_TEXT = "SCHEDULER_RECOVERY_OK"
 RECOVERY_SESSION_ID = "scheduler-recovery"
+NATIVE_EXECUTION_T1_PROMPT = "NATIVE_ROOT_T1"
+NATIVE_EXECUTION_T2_PROMPT = "NATIVE_ROOT_T2"
+NATIVE_EXECUTION_NEGATIVE_PROMPT = "NATIVE_ROOT_T1"
+NATIVE_EXECUTION_T1_TEXT = "ROOT_T1_OK"
+NATIVE_EXECUTION_T2_TEXT = "ROOT_T2_OK"
+NATIVE_EXECUTION_NEGATIVE_TEXT = "ROOT_NEGATIVE_OK"
+NATIVE_EXECUTION_SESSION_ID = "native-execution-python"
+NATIVE_EXECUTION_TASK = "NATIVE_PYTHON_TASK"
+NATIVE_EXECUTION_POS_T1_PROMPT = "NATIVE_ROOT_POS_T1"
+NATIVE_EXECUTION_POS_T2_PROMPT = "NATIVE_ROOT_POS_T2"
+NATIVE_EXECUTION_POS_T1_TEXT = "POS_T1_OK"
+NATIVE_EXECUTION_POS_T2_TEXT = "POS_T2_OK"
+NATIVE_EXECUTION_POS_SESSION_ID = "native-execution-python-positive"
 RECOVERY_CALL_IDS = ("scheduler-complete", "scheduler-fail", "scheduler-unstarted")
 SNAPSHOT_WORKFLOW_SCRIPT = (
     "phase('Delegate')\n"
@@ -334,8 +347,140 @@ class MockModelHandler(BaseHTTPRequestHandler):
         return
 
 
+def _native_execution_prompt(messages: list[object]) -> tuple[int, str] | None:
+    """Locate the staged native-execution prompt and its position in history."""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        text = message_text(message.get("content"))
+        if re.search(r"NATIVE_ROOT_(?:PAIR_|POS_)?T", text):
+            return index, text
+    return None
+
+
+def _native_execution_phases(messages: list[object], start: int) -> list[str]:
+    """Tool result call ids observed after the staged prompt."""
+    phases: list[str] = []
+    for message in messages[start + 1:]:
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                phases.append(str(block.get("tool_use_id")))
+    return phases
+
+
+def _wait_native_phase(phase: str, timeout_seconds: float = 20.0) -> None:
+    """Poll the fixture evidence file until the child records one phase."""
+    path = os.environ.get("DSH_NATIVE_FIXTURE_EVIDENCE")
+    if path is None:
+        raise AssertionError("native-execution Python fixture has no evidence path")
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            lines = []
+        if any(json.loads(line).get("phase") == phase for line in lines if line):
+            return
+        time.sleep(0.025)
+    raise AssertionError(f"native-execution Python fixture: child phase {phase} did not appear")
+
+
+def native_execution_positive_chunks(body: dict[str, object]) -> list[dict[str, object]] | None:
+    """Stage the ordinary Lead for two normal completed native turns."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return None
+    located = _native_execution_prompt(messages)
+    if located is None:
+        return None
+    start, text = located
+    if NATIVE_EXECUTION_POS_T1_PROMPT not in text and NATIVE_EXECUTION_POS_T2_PROMPT not in text:
+        return None
+    results = _native_execution_phases(messages, start)
+    turn = 2 if NATIVE_EXECUTION_POS_T2_PROMPT in text else 1
+
+    def call(name: str, arguments: dict[str, object]) -> list[dict[str, object]]:
+        return tool_call_chunks(f"lead-pos-{turn}-{len(results)}-{name}", name, arguments)
+
+    if turn == 1:
+        if not results:
+            return call("spawn_teammate", {
+                "name": "native-member",
+                "description": "Positive native Python SDK member.",
+                "prompt": "NATIVE_MEMBER_T1_POS",
+                "context": "fresh",
+                "backend": "native",
+            })
+        if len(results) == 1:
+            _wait_native_phase("member-t1-done")
+            return call("wait_agent", {"target": "native-member"})
+        return text_chunks(NATIVE_EXECUTION_POS_T1_TEXT)
+    if len(results) == 0:
+        return call("send_message", {"target": "native-member", "message": "NATIVE_MEMBER_T2_POS"})
+    if len(results) == 1:
+        _wait_native_phase("member-t2-done")
+        return call("wait_agent", {"target": "native-member"})
+    return text_chunks(NATIVE_EXECUTION_POS_T2_TEXT)
+
+
+def native_execution_chunks(body: dict[str, object]) -> list[dict[str, object]] | None:
+    """Stage the ordinary Lead's Team tool calls for the native child."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return None
+    located = _native_execution_prompt(messages)
+    if located is None:
+        return None
+    start, text = located
+    results = _native_execution_phases(messages, start)
+    turn = 2 if NATIVE_EXECUTION_T2_PROMPT in text else 1
+    negative = os.environ.get("DSH_NATIVE_FIXTURE_NEGATIVE") == "1"
+
+    def call(name: str, arguments: dict[str, object]) -> list[dict[str, object]]:
+        return tool_call_chunks(f"lead-{turn}-{len(results)}-{name}", name, arguments)
+
+    if turn == 1:
+        if not results:
+            return call("spawn_teammate", {
+                "name": "native-member",
+                "description": "Native member for the keyless Python SDK snapshot.",
+                "prompt": "NATIVE_MEMBER_T1",
+                "context": "fresh",
+                "backend": "native-broken" if negative else "native",
+            })
+        if not negative and len(results) == 1:
+            return call("wait_agent", {"target": "native-member"})
+        return text_chunks(NATIVE_EXECUTION_NEGATIVE_TEXT if negative else NATIVE_EXECUTION_T1_TEXT)
+    if len(results) == 0:
+        return call("send_message", {"target": "native-member", "message": "NATIVE_MEMBER_T2"})
+    if len(results) == 1:
+        _wait_native_phase("member-t2-started")
+        return call("send_message", {"target": "native-member", "message": "NATIVE_MEMBER_MIDTURN"})
+    if len(results) == 2:
+        _wait_native_phase("member-t2-done")
+        return call("wait_agent", {"target": "native-member"})
+    if len(results) == 3:
+        return call("send_message", {"target": "native-member", "message": "NATIVE_MEMBER_LONG"})
+    if len(results) == 4:
+        _wait_native_phase("member-t3-started")
+        return call("interrupt_agent", {"target": "native-member"})
+    return text_chunks(NATIVE_EXECUTION_T2_TEXT)
+
+
 def completion_chunks(body: dict[str, object]) -> list[dict[str, object]]:
     """Choose the next deterministic model response from request history."""
+    native_positive = native_execution_positive_chunks(body)
+    if native_positive is not None:
+        return native_positive
+    native_execution = native_execution_chunks(body)
+    if native_execution is not None:
+        return native_execution
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise AssertionError(f"model request has no messages: {body}")
@@ -809,7 +954,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scenario",
-        choices=("all", "sdk-default", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-mcp", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-profile-plugin", "sdk-office", "sdk-authoring", "sdk-live", "runner", "direct"),
+        choices=("all", "sdk-default", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-mcp", "sdk-snapshot", "sdk-native-execution", "sdk-recovery", "sdk-restart", "sdk-profile-plugin", "sdk-office", "sdk-authoring", "sdk-live", "runner", "direct"),
         default="all",
     )
     parser.add_argument("--exe", type=Path)
@@ -828,7 +973,7 @@ def main() -> None:
         parser.error("--scenario sdk-profile-plugin requires --installed-wheel")
     if args.installed_wheel:
         args.exe = assert_installed_wheel_environment()
-    if args.scenario in {"all", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-office", "sdk-authoring", "runner", "direct"} and args.exe is None:
+    if args.scenario in {"all", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-snapshot", "sdk-native-execution", "sdk-recovery", "sdk-restart", "sdk-office", "sdk-authoring", "runner", "direct"} and args.exe is None:
         parser.error("--exe is required for custom, minimal, dynamic-tools, fs-search, spawn-node, snapshot, recovery, restart, office, runner, and direct scenarios")
     if args.update_snapshots and args.scenario not in {"all", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-authoring"}:
         parser.error("--update-snapshots requires --scenario sdk-minimal, sdk-minimal-in-history, sdk-dynamic-tools, sdk-snapshot, sdk-recovery, sdk-restart, sdk-authoring, or all")
@@ -880,6 +1025,9 @@ def main() -> None:
             smoke_sdk_spawn_node(model.url, args.exe.resolve())
         if args.scenario in {"all", "sdk-mcp"}:
             smoke_sdk_mcp(model.url, None if args.exe is None else args.exe.resolve())
+        if args.scenario in {"all", "sdk-native-execution"}:
+            assert args.exe is not None
+            smoke_sdk_native_execution(model.url, args.exe.resolve())
         if args.scenario in {"all", "sdk-snapshot"}:
             assert args.exe is not None
             smoke_sdk_snapshot(model.url, args.exe.resolve(), args.update_snapshots)
@@ -1613,6 +1761,187 @@ def smoke_sdk_profile_plugin(base_url: str) -> None:
 
         assert result.final_response == PROFILE_PLUGIN_TEXT, result.final_response
         assert_zstd_session_log(dsh_home / "sessions")
+
+
+def _native_execution_harness(
+    base_url: str,
+    executable: Path,
+    prefix: str,
+    session_id: str,
+    fixture: str,
+) -> tuple[object, Path, Path]:
+    """Open one temp packaged-runtime composition for a native projection."""
+    from deepseek_harness import DeepSeekHarness
+
+    fixture_root = Path(__file__).resolve().parent.parent / "snapshots/sdk/native-execution"
+    temporary = tempfile.TemporaryDirectory(prefix=prefix)
+    root = Path(temporary.name).resolve()
+    dsh_home = root / "home"
+    sessions = dsh_home / "sessions"
+    evidence = root / "native-execution.evidence.jsonl"
+    os.environ["DSH_NATIVE_FIXTURE_EVIDENCE"] = str(evidence)
+    os.environ["DSH_NATIVE_FIXTURE_TASK"] = NATIVE_EXECUTION_TASK
+    base_patch = write_profile_patch(root, "native-base.patch.yml", sessions, [])
+    harness = DeepSeekHarness(
+        provider="deepseek-official",
+        model="smoke-model",
+        cwd=str(root),
+        dsh_bin=str(executable),
+        dsh_home=str(dsh_home),
+        patches=(str(fixture_root / "cordis.yml"), str(base_patch)),
+        env={
+            "DSH_PERMISSION_MODE": "danger-full-access",
+            "DSH_TELEMETRY_DISABLED": "1",
+            "DSH_NATIVE_FIXTURE_EVIDENCE": str(evidence),
+            "DSH_NATIVE_FIXTURE_TASK": NATIVE_EXECUTION_TASK,
+        },
+        api_key="sk-keyless-smoke",
+        base_url=base_url,
+        request_timeout_seconds=60,
+    )
+    harness.__enter__()
+    return (temporary, harness, sessions, evidence, session_id, fixture)
+
+
+def _finish_native_harness(state: tuple[object, ...]) -> None:
+    """Close one native projection while keeping its artifacts readable."""
+    _, harness, _, _, _, _ = state
+    try:
+        harness.__exit__(None, None, None)
+    finally:
+        os.environ.pop("DSH_NATIVE_FIXTURE_EVIDENCE", None)
+        os.environ.pop("DSH_NATIVE_FIXTURE_TASK", None)
+
+
+def _drop_native_harness(state: tuple[object, ...]) -> None:
+    """Remove one closed native projection's temp tree."""
+    temporary, _, _, _, _, _ = state
+    temporary.cleanup()
+
+
+def smoke_sdk_native_execution(base_url: str, executable: Path) -> None:
+    """Project positive normal native turns and a separate resident steer/cancel path."""
+    smoke_sdk_native_execution_positive(base_url, executable)
+    smoke_sdk_native_execution_resident(base_url, executable)
+
+
+def smoke_sdk_native_execution_positive(base_url: str, executable: Path) -> None:
+    """Assert two normal completed native turns, assistant text, and member messaging."""
+    fixture = ADVANCED_SNAPSHOT_ROOT / "native-execution/positive-result.json"
+    expected = json.loads(fixture.read_text(encoding="utf-8"))
+    state = _native_execution_harness(
+        base_url, executable, "dsh-native-python-positive-",
+        NATIVE_EXECUTION_POS_SESSION_ID, str(fixture),
+    )
+    temporary, harness, sessions, evidence, session_id, _ = state
+    try:
+        first = harness.run(NATIVE_EXECUTION_POS_T1_PROMPT, session_id=session_id)
+        if first.final_response != NATIVE_EXECUTION_POS_T1_TEXT:
+            raise AssertionError(
+                f"native Python positive T1 response differs: {first.final_response!r}; "
+                f"{harness.client._runtime_diagnostics()}"
+            )
+        second = harness.run(NATIVE_EXECUTION_POS_T2_PROMPT, session_id=session_id)
+        if second.final_response != NATIVE_EXECUTION_POS_T2_TEXT:
+            raise AssertionError(
+                f"native Python positive T2 response differs: {second.final_response!r}; "
+                f"{harness.client._runtime_diagnostics()}"
+            )
+    finally:
+        _finish_native_harness(state)
+    records = [json.loads(line) for line in evidence.read_text(encoding="utf-8").splitlines() if line]
+    member = [record for record in records if record.get("role") == "member"]
+    tool_sets = [record.get("tools") for record in member if record.get("phase") in ("member-t1-tools", "member-t2-tools")]
+    if len(tool_sets) != 2 or any(tools != expected["memberTools"] for tools in tool_sets):
+        raise AssertionError(f"positive native Python member did not receive the expected MCP tools: {tool_sets}")
+    actual_phases = {record.get("phase") for record in member}
+    for phase in expected["memberPhases"]:
+        if phase not in actual_phases:
+            raise AssertionError(f"positive native Python member missed {phase}: {member}")
+    logs = read_session_logs(sessions)
+    if session_id not in logs:
+        raise AssertionError(f"positive native Python parent Session missing: {sorted(logs)}")
+    child_ids = [key for key in logs if key != session_id]
+    if len(child_ids) != 1:
+        raise AssertionError(f"positive native Python expected one child Session: {sorted(logs)}")
+    child = logs[child_ids[0]]
+    rendered = render_jsonl(child)
+    assistant_text = "\n".join(
+        block.get("text", "")
+        for record in child if record.get("type") == "assistant/message"
+        for block in (record.get("data", {}).get("message", {}).get("content") or [])
+        if isinstance(block, dict) and block.get("type") == "text"
+    )
+    for text in expected["assistantTexts"]:
+        if text not in assistant_text:
+            raise AssertionError(f"positive native Python child assistant text missed {text}: {assistant_text!r}")
+    if expected["leadInboxMarker"] not in render_jsonl(logs[session_id]):
+        raise AssertionError("positive native Python Lead Session has no member message marker")
+    bindings = len(re.findall(r'"type":"native/agent-binding"', rendered))
+    native_ids = set(re.findall(r'"nativeSessionId":"([^"]+)"', rendered))
+    if bindings != 1 or len(native_ids) != expected["nativeSessionIds"]:
+        raise AssertionError(f"positive native Python binding/session ids differ: {bindings}, {native_ids}")
+    if ("request/header" in rendered) != expected["childHasDshModelRequest"]:
+        raise AssertionError("positive native Python child DSH model request differs from the fixture")
+    reasons = [record.get("data", {}).get("reason", {}).get("kind") for record in child if record.get("type") == "turn/end"]
+    if reasons != expected["turnEndReasons"]:
+        raise AssertionError(f"positive native Python child turn endings differ: {reasons}")
+    _drop_native_harness(state)
+
+
+def smoke_sdk_native_execution_resident(base_url: str, executable: Path) -> None:
+    """Assert the separate resident steer/cancel native path."""
+    fixture = ADVANCED_SNAPSHOT_ROOT / "native-execution/resident-result.json"
+    expected = json.loads(fixture.read_text(encoding="utf-8"))
+    state = _native_execution_harness(
+        base_url, executable, "dsh-native-python-resident-",
+        NATIVE_EXECUTION_SESSION_ID, str(fixture),
+    )
+    temporary, harness, sessions, evidence, session_id, _ = state
+    try:
+        first = harness.run(NATIVE_EXECUTION_T1_PROMPT, session_id=session_id)
+        if first.final_response != NATIVE_EXECUTION_T1_TEXT:
+            raise AssertionError(
+                f"native Python resident T1 response differs: {first.final_response!r}; "
+                f"{harness.client._runtime_diagnostics()}"
+            )
+        second = harness.run(NATIVE_EXECUTION_T2_PROMPT, session_id=session_id)
+        if second.final_response != NATIVE_EXECUTION_T2_TEXT:
+            raise AssertionError(
+                f"native Python resident T2 response differs: {second.final_response!r}; "
+                f"{harness.client._runtime_diagnostics()}"
+            )
+    finally:
+        _finish_native_harness(state)
+    records = [json.loads(line) for line in evidence.read_text(encoding="utf-8").splitlines() if line]
+    member = [record for record in records if record.get("role") == "member"]
+    tool_sets = [record.get("tools") for record in member if record.get("phase") == "member-t1-tools"]
+    if len(tool_sets) != 1 or tool_sets[0] != expected["memberTools"]:
+        raise AssertionError(f"resident native Python member did not receive the expected MCP tools: {tool_sets}")
+    actual_phases = {record.get("phase") for record in member}
+    for phase in expected["memberPhases"]:
+        if phase not in actual_phases:
+            raise AssertionError(f"resident native Python member missed {phase}: {member}")
+    logs = read_session_logs(sessions)
+    if session_id not in logs:
+        raise AssertionError(f"resident native Python parent Session missing: {sorted(logs)}")
+    child_ids = [key for key in logs if key != session_id]
+    if len(child_ids) != 1:
+        raise AssertionError(f"resident native Python expected one child Session: {sorted(logs)}")
+    child = logs[child_ids[0]]
+    rendered = render_jsonl(child)
+    if "native/agent-binding" not in rendered:
+        raise AssertionError("resident native Python child Session has no native binding")
+    if ("request/header" in rendered) != expected["childHasDshModelRequest"]:
+        raise AssertionError("resident native Python child DSH model request differs from the fixture")
+    native_ids = set(re.findall(r'"nativeSessionId":"([^"]+)"', rendered))
+    if len(native_ids) != expected["nativeSessionIds"]:
+        raise AssertionError(f"resident native Python child reused an unexpected native session: {native_ids}")
+    reasons = [record.get("data", {}).get("reason", {}).get("kind") for record in child if record.get("type") == "turn/end"]
+    for reason in expected["turnEndReasons"]:
+        if reason not in reasons:
+            raise AssertionError(f"resident native Python child missed {reason} turn ending: {reasons}")
+    _drop_native_harness(state)
 
 
 def smoke_sdk_snapshot(base_url: str, executable: Path, update_snapshots: bool) -> None:

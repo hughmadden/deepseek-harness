@@ -3,8 +3,8 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { MessageId } from '@deepseek-ai/dsh-llm'
+import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
+import { ReasoningEffortId, type MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { foldSubagentDescriptor } from '@deepseek-ai/dsh-subagent'
 import { errorMessage, TeamError } from './error.ts'
@@ -15,6 +15,7 @@ import type { TeamState } from './projection.ts'
 import { messageAccepted } from './session-message.ts'
 import { TeamId } from './types.ts'
 import type {
+  SpawnAgentOptions,
   SpawnTeammateRequest,
   SpawnTeammateResult,
   TeamMemberSnapshot,
@@ -159,7 +160,8 @@ export class TeamRoster {
   /**
    * Create one named, continuable direct child of the Team Lead.
    * @param caller - exact live Lead Agent.
-   * @param request - immutable name, description, prompt, context mode, provider, and cancellation.
+   * @param request - immutable name, description, prompt, context mode, provider, optional child
+   *   composition, and cancellation.
    * @returns the active roster row.
    */
   async spawn(caller: Agent, request: SpawnTeammateRequest): Promise<SpawnTeammateResult> {
@@ -260,6 +262,7 @@ export class TeamRoster {
       await this.journal.appendAndFlush(root, 'team/member', { version: 2, teamId: TeamId(root.id), member })
     })
 
+    const agentOptions = childAgentOptions(request.agentOptions)
     try {
       const started = await this.ctx.subagents.startActivation({
         delivery: 'parent',
@@ -269,6 +272,8 @@ export class TeamRoster {
         request: {
           prompt: request.prompt,
           parent: root,
+          ...request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset },
+          ...agentOptions === undefined ? {} : { agentOptions },
         },
         signal,
       })
@@ -468,6 +473,19 @@ export class TeamRoster {
   private subagentDescriptor(agent: Agent): boolean {
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
     return foldSubagentDescriptor(agent.session.snapshotEvents(agent.session.inheritedEventCount)) !== undefined
+  }
+}
+
+/** Brand one plain child route for the Agent factory. */
+function childAgentOptions(options: SpawnAgentOptions | undefined): AgentOptions | undefined {
+  if (options === undefined) return undefined
+  return {
+    ...options.provider === undefined ? {} : { provider: options.provider },
+    ...options.model === undefined ? {} : { model: options.model },
+    ...options.reasoningEffort === undefined
+      ? {}
+      : { reasoningEffort: ReasoningEffortId(options.reasoningEffort) },
+    ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
   }
 }
 

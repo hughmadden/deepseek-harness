@@ -1,0 +1,12 @@
+version: 1
+scenario: native-execution
+profile: sdk
+composition: sdk-native-execution
+recording: authored
+header:
+  class: native-execution
+  pin: true
+environment:
+  # Outside the workspace so the fixture's observation log is not a workspace change.
+  DSH_NATIVE_FIXTURE_EVIDENCE: ../.native-execution.evidence.jsonl
+  DSH_NATIVE_FIXTURE_TASK: NATIVE_SDK_TASK

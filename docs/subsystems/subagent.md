@@ -315,7 +315,7 @@ interface SubagentRun {
 
 ## The provider contract: SubagentProvider
 
-`SubagentManager` owns startup, message admission, and execution lifetimes. Spawn and Fork contribute detached creation inputs for local Agents. Codex, Claude Code, ACP, and DSH SDK contribute one execution handle; they do not gain multiple turns. Each activation is an execution record that directly retains its AgentHandle or SubagentRun. External completion follows the handle’s result promise; inbox and idle admission belong only to local execution. Both paths share admission, capacity, parent ownership, cancellation, and disposal. The [package reference](../../packages/subagent/subagent/README.md) describes composition and deployment requirements.
+`SubagentManager` owns startup, message admission, and execution lifetimes. Spawn and Fork contribute detached creation inputs for local Agents. Codex, Claude Code, ACP, and DSH SDK contribute one execution handle; they do not gain multiple turns. Each activation is an execution record that directly retains its AgentHandle or SubagentRun. External completion follows the handle’s result promise; inbox and idle admission belong only to local execution. Both paths share admission, capacity, parent ownership, cancellation, and disposal. A provider whose children run outside the DSH model loop declares `inheritsParentAgentRoute: false` and `capabilities.agentOptions: false`; a provider that requires a preset step executor sets `requiresAgentStepExecutor: true`, and creation fails with `EXECUTOR_UNAVAILABLE` when the selected preset does not mount one. The [package reference](../../packages/subagent/subagent/README.md) describes composition and deployment requirements.
 
 ```ts type-equiv
 /**
@@ -344,6 +344,22 @@ interface SubagentProvider {
    * is detached immutable data and requires `agentOptions` support.
    */
   readonly agentRouteDefaults?: Readonly<{ provider: string; model: string }>
+  /**
+   * Whether a local child inherits the parent Agent's provider, model, and
+   * reasoning-effort route. Defaults to true. A provider whose children execute
+   * outside the DSH model loop sets false; it must also declare
+   * `capabilities.agentOptions: false` so a caller cannot request a route, and
+   * its persisted children carry no route across cold resume.
+   */
+  readonly inheritsParentAgentRoute?: boolean
+  /**
+   * Whether every local child requires the Agent preset's step executor
+   * (`agentStepExecutor`) to be mounted before its first prompt is admitted.
+   * The continuation manager validates the child's preset scope during setup
+   * and fails the start visibly when the executor is unavailable, so a native
+   * child can never fall back to the default model loop.
+   */
+  readonly requiresAgentStepExecutor?: boolean
   /**
    * Establish one external execution and return its owned handle.
    * The service has already validated that every requested start-time
@@ -399,6 +415,39 @@ type SubagentDescendantListEntry = SubagentListEntry & {
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxnativeexecutioncontext--nativeexecutioncontext"></a>
+
+### `ctx.nativeExecutionContext` — `NativeExecutionContext`
+
+Contributions a native-runtime business plugin registers in the same Agent preset group as the executor. Every method receives the exact live Agent; the contributor fails closed (`undefined` / `[]`) when it has no authority.
+
+```ts cordis-catalog
+/**
+ * Extra native system-prompt text for this exact Agent. Re-sent on resume.
+ * @param agent - the exact live Agent whose step is starting.
+ * @returns the appended native system prompt, or undefined for none.
+ */
+systemPrompt?(agent: Agent): string | undefined
+
+/**
+ * MCP server instructions for this exact Agent.
+ * @param agent - the exact live Agent whose step is starting.
+ * @returns the MCP initialize instructions, or undefined for none.
+ */
+instructions?(agent: Agent): string | undefined
+
+/**
+ * Tools served over MCP for this exact Agent.
+ * @param agent - the exact live Agent whose step is starting.
+ * @returns the tool descriptors bound to this Agent, possibly empty.
+ */
+tools?(agent: Agent): readonly NativeToolDescriptor[]
+```
+
+Types: [Agent](core.md)
+
+Source: [`packages/experimental/subagent-oar/src/execution.ts`](../../packages/experimental/subagent-oar/src/execution.ts)
 
 <a id="ctxsubagentmodelselection--subagentmodelselectionconfig"></a>
 

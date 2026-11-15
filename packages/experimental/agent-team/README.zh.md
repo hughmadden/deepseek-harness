@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-experimental-agent-team` 为一个会话提供 Lead、具名 teammate、直接消息和持久共享任务板。发送使用目标 agent（智能体）的 inbox，并可冷恢复已存储的 teammate。Team 保留 roster 与任务状态，消息持久化遵循目标 Agent 的常规策略。挂载 `dsh-experimental-tool-agent-team` 可提供模型工具。本包为实验性功能，需要持久会话存储。
+`dsh-experimental-agent-team` 为一个会话提供 Lead、具名 teammate、直接消息和持久共享任务板。发送使用目标 agent（智能体）的 inbox，并可冷恢复已存储的 teammate。Team 保留 roster 与任务状态，消息持久化遵循目标 Agent 的常规策略。挂载 `dsh-experimental-tool-agent-team` 可提供模型工具。原生 agent 运行时通过 [`./native-tools`](#native-agent-runtime-bridge) 投影以 MCP 形式获得同一组成员操作；该投影绑定一个确切的 live Agent，且不会向非成员提供任何 Team 工具。本包为实验性功能，需要持久会话存储。
 
 ## 目录
 
@@ -118,12 +118,13 @@ Lead 可以停止 teammate 的当前轮次，而不会删除其排队的消息�
 | [`src/journal.ts`](src/journal.ts) | 串行化的 Lead 日志事务与提交通知 |
 | [`src/projection.ts`](src/projection.ts) | 解码并校验 Team 事件、发布 `agentTeam` 客户端视图的严格回放投影 |
 | [`src/task-view.ts`](src/task-view.ts) | 任务板与客户端视图共用的纯任务派生：就绪状态、owner 名称与写入范围重叠 |
+| [`src/native-tools.ts`](src/native-tools.ts) | 面向原生 agent 运行时的 MCP 形状 Team 工具投影与按角色限定的身份文本 |
 | [`src/activity.ts`](src/activity.ts) | 一次性变更等待者与 dispose（资源释放）时的等待解除 |
 | [`src/lifecycle.ts`](src/lifecycle.ts) | 共享准入截止与有界结算 |
 
 ### Team 身份与 roster
 
-每个普通运行时 root 都是一个隐式 Team 的 Lead，其 `TeamId` 等于 `SessionId`；不存在创建事件，持久 Team 状态从第一条成员或任务记录开始。`spawnTeammate()` 先追加并 flush 一条 `provisioning` 成员记录，再要求配置的提供方创建预留 child；提供方失败会追加一条持久的 `failed` 成员。fresh child 不携带 Lead 历史；fork child 只捕获一次 Lead 的已完成 turn 前缀。恢复把未终结的 provisioning 记录对照 child 独立持久化的会话进行对账：直接 parent 与 continuable descriptor 匹配、且初始用户消息已记录则产生 `active`，其他任何情况都产生 `failed`。如果恢复在同进程竞争中先完成，creator 会接受终态，或报告 `TEAM_PROVISIONING_CONFLICT` 并 drain 该 child。名字由第一条 provisioning 记录保留，且永不复用。
+每个普通运行时 root 都是一个隐式 Team 的 Lead，其 `TeamId` 等于 `SessionId`；不存在创建事件，持久 Team 状态从第一条成员或任务记录开始。`spawnTeammate()` 先追加并 flush 一条 `provisioning` 成员记录，再要求配置的提供方创建预留 child；提供方失败会追加一条持久的 `failed` 成员。fresh child 不携带 Lead 历史；fork child 只捕获一次 Lead 的已完成 turn 前缀。恢复把未终结的 provisioning 记录对照 child 独立持久化的会话进行对账：直接 parent 与 continuable descriptor 匹配、且初始用户消息已记录则产生 `active`，其他任何情况都产生 `failed`。如果恢复在同进程竞争中先完成，creator 会接受终态，或报告 `TEAM_PROVISIONING_CONFLICT` 并 drain 该 child。名字由第一条 provisioning 记录保留，且永不复用。`spawnTeammate()` 还会转发可选的 `agentPreset` 与 `agentOptions`：宿主机可以选择独立的 child 组合或绑定的 Agent route。提供方声明的能力决定 child 是否接受这些值；不支持时 subagent 服务会让创建明确失败。
 
 ### 直接消息与历史兼容
 
@@ -138,6 +139,15 @@ Lead 可以停止 teammate 的当前轮次，而不会删除其排队的消息�
 ### 等待与中断
 
 `waitForChange()` 等待注册之后发生的下一条 roster、task、消息接收或实时状态边，时长从 10 秒到 1 小时，并且只报告是否超时；运行时 dispose 会释放当前等待。取消会保留 Error reason；非 Error reason 则通过 `TEAM_WAIT_ABORTED` 报告。`interrupt()` 仅限 Lead，委托 continuable-subagent 的 interrupt 路径，以 `keepInbox` 只取消 live teammate 的当前 turn；它既不释放任务 owner，也不删除持久 mail。
+
+<a id="native-agent-runtime-bridge"></a>
+### 原生 agent 运行时桥接
+
+原生 agent 运行时执行自己的 harness 进程，因此无法直接调用 `ctx.agentTeams`。[`src/native-tools.ts`](src/native-tools.ts) 把这些 Team 操作投影为一个确切 live Agent 的 MCP 形状描述符：名字、模型侧描述、object-rooted JSON 输入 schema，以及返回紧凑 JSON 文本的 handler。teammate 会获得 `send_message`、`list_agents`、`wait_agent` 与四个任务板工具。原生 Lead 还会获得由持有 backend 别名分发的插件贡献的 `spawn_teammate` 与 `interrupt_agent`，因此原生 root 拥有与宿主机 Lead 相同的创建与中断权限；成员作用域绝不会获得这些仅限 Lead 的工具。
+
+该投影就是身份边界：每个 handler 都闭包捕获确切的 live Agent 并用它调用同一个服务方法，任何输入字段都不会指名发送者、owner 或成员。过期或非 Team 的 Agent 不会获得任何工具，身份与指令辅助函数也返回 undefined，因此错误挂载的适配器会失效关闭（fail closed）。Lead 与 teammate 身份会分别获得按角色限定的指引与 system prompt 文本，说明谁可以创建与中断 teammate。
+
+原生运行时只有通过能感知 AgentPreset 的应用组合才能成为 Lead：普通 root Agent 必须在挂载本适配器与执行器的 preset 下创建或选择。宿主机 Session Controller 与 GUI 流程提供该路径。TypeScript SDK 的 JSON-RPC 协议不提供 root preset 选择，因此 SDK 子进程快照覆盖原生 teammate；原生 Lead 组合由真实的 Loader 会话测试证明。`teamNativeInstructions()` 提供 MCP initialize 指引，`teamNativeSystemPrompt()` 提供确切的成员身份与 Lead 地址。MCP 传输与投影生命周期属于原生执行器：它为每次激活构建一个投影，并在 Agent 或原生会话释放时丢弃；被保留的 handler 仍会通过 Team 服务的 live-Agent 校验失效关闭。
 
 ### 持久性模型
 
@@ -205,6 +215,9 @@ Peer 消息追加在 target 可复用历史前缀之后。冷恢复会先复用�
 - **扁平且不可变的 roster**——只有 Lead 可以创建直接 teammate；不支持嵌套 Team、重命名、删除或名字复用。
 - **不会自动释放 owner**——成员不活动、interrupt、进程退出与工作失败都不会释放任务 owner。
 - **无发送重试保证**——Team 不保留新尝试，也不对其去重；不支持多个进程同时操作一个 Team。从未到达目标的历史排队消息不会被投递。
+- **原生桥接需要执行器传输**——本包只投影 teammate 的 Team 工具，本身不提供 MCP server；原生集成必须挂载描述符适配器，并自行负责原生进程的启动、凭证、释放与投影生命周期。
+- **原生 Lead 工具依赖宿主机工具插件**——原生桥接本身只投影公共 peer 工具；只有 `tool-agent-team` 贡献时才会出现 `spawn_teammate` 与 `interrupt_agent`，成员作用域绝不会获得它们。
+- **SDK 不支持 root preset 选择**——TypeScript SDK 的 JSON-RPC 协议无法选择 root Agent preset，因此原生 Lead 需要能感知 AgentPreset 的 Session Controller/GUI 组合，而不是 SDK 会话；SDK 快照覆盖仅限 teammate。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -329,6 +329,22 @@ export interface SubagentProvider {
    */
   readonly agentRouteDefaults?: Readonly<{ provider: string; model: string }>
   /**
+   * Whether a local child inherits the parent Agent's provider, model, and
+   * reasoning-effort route. Defaults to true. A provider whose children execute
+   * outside the DSH model loop sets false; it must also declare
+   * `capabilities.agentOptions: false` so a caller cannot request a route, and
+   * its persisted children carry no route across cold resume.
+   */
+  readonly inheritsParentAgentRoute?: boolean
+  /**
+   * Whether every local child requires the Agent preset's step executor
+   * (`agentStepExecutor`) to be mounted before its first prompt is admitted.
+   * The continuation manager validates the child's preset scope during setup
+   * and fails the start visibly when the executor is unavailable, so a native
+   * child can never fall back to the default model loop.
+   */
+  readonly requiresAgentStepExecutor?: boolean
+  /**
    * Establish one external execution and return its owned handle.
    * The service has already validated that every requested start-time
    * capability is supported. Before fulfillment, the provider owns setup and

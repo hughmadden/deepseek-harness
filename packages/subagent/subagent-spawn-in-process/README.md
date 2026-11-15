@@ -46,6 +46,8 @@ Load the subagent service and this backend, then configure one delegation tool p
 | Field | Default | Meaning |
 |---|---|---|
 | `providerName` | `spawn` | Provider name registered on `ctx.subagents` |
+| `inheritsParentAgentRoute` | `true` | Whether children inherit the parent Agent's DSH provider/model route. A native-execution instance sets `false` and then refuses `agentOptions` |
+| `requiresAgentStepExecutor` | `false` | Whether every child requires its Agent preset to mount `agentStepExecutor` before prompt admission; creation fails with `EXECUTOR_UNAVAILABLE` otherwise |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-subagent-spawn-in-process) is the exhaustive source for every accepted field and its JSDoc.
 

@@ -1,0 +1,62 @@
+# Real-Loader composition for a native Team Lead: the ordinary root Agent boots
+# under a preset whose isolated group mounts the production OAR executor over
+# the keyless scripted runtime, plus the real Team native-context row.
+
+- id: headless-startup
+  disabled: true
+
+- id: headless-runner
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: sandbox-policy
+  inject: []
+  config:
+    mode: workspace-write
+    workspaceRoot: !!js process.cwd()
+
+- id: tool-subagent-control
+  disabled: true
+
+- id: tool-subagent
+  disabled: true
+
+- id: tool-subagent-fork
+  disabled: true
+
+- insert:
+    - id: native-lead-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: native-fixture-lead
+
+    - id: native-lead-presets
+      name: ./native-lead-session-presets.ts
+
+    - id: native-lead-spawn
+      name: '@deepseek-ai/dsh-subagent-spawn-in-process'
+      config:
+        providerName: spawn-native
+        inheritsParentAgentRoute: false
+        requiresAgentStepExecutor: true
+
+    - id: native-lead-team
+      name: '@deepseek-ai/dsh-experimental-agent-team'
+      config:
+        maxMembers: 4
+        maxTasks: 32
+
+    - id: native-lead-team-tools
+      name: '@deepseek-ai/dsh-experimental-tool-agent-team'
+      config:
+        interrupt: true
+        freshProvider: spawn-native
+        forkProvider: fork
+        backends:
+          native:
+            provider: spawn-native
+            agentPreset: native-fixture-claude
+            context: fresh
+            description: native fixture backend

@@ -161,6 +161,18 @@ export interface Config {
   readonly disposalTimeoutMs?: number
 }
 
+/** Plain provider-route override forwarded to one child Agent. */
+export interface SpawnAgentOptions {
+  /** Provider route that must have a registered adapter at request time. */
+  readonly provider?: string
+  /** Model id interpreted by the selected provider adapter. */
+  readonly model?: string
+  /** Adapter-owned reasoning effort for the selected provider/model route. */
+  readonly reasoningEffort?: string
+  /** Maximum output tokens for each conversation-model request. */
+  readonly maxTokens?: number
+}
+
 /** Input for creating one durable teammate. */
 export interface SpawnTeammateRequest {
   readonly name: string
@@ -168,6 +180,19 @@ export interface SpawnTeammateRequest {
   readonly prompt: ContentBlock[]
   readonly context: 'fresh' | 'fork'
   readonly provider: string
+  /**
+   * Independent Agent Preset for the child. Omitted joins the Lead's composition.
+   * Requires a provider that advertises independent preset selection and does not
+   * inherit parent context; the subagent service rejects unsupported providers.
+   */
+  readonly agentPreset?: string
+  /**
+   * Provider, model, reasoning-effort, or output-token overrides for the child
+   * Agent. Omitted inherits the Lead's route; requires the provider's
+   * `agentOptions` capability. This module is client-safe, so the route is a
+   * plain value here and the roster brands it for the Agent factory.
+   */
+  readonly agentOptions?: SpawnAgentOptions
   readonly signal: AbortSignal
 }
 

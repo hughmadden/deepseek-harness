@@ -24,6 +24,7 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { mountWorkingDirectoryFixture } from '../../../subagent/subagent/tests/working-directory-fixture.ts'
 import TeamService from '../../agent-team/src/index.ts'
+import { projectTeamNativeTools } from '../../agent-team/src/native-tools.ts'
 import * as toolTeam from '../src/index.ts'
 
 function serializeRequest(request: GenerateOptions) {
@@ -763,7 +764,52 @@ describe('dsh-tool-team', () => {
     expect(text(result)).toContain('unknown tool "list_agents"')
     expect('default' in toolTeam).toBe(false)
     expect(toolTeam.name).toBe('tool-agent-team')
-    expect(toolTeam.inject).toEqual(['agents', 'agentTeams', 'tools', 'systemPrompt'])
+    expect(toolTeam.inject).toEqual(['agents', 'agentTeams', 'tools', 'systemPrompt', 'subagents'])
+  })
+
+  it('revokes retained native Lead descriptors when the provider unloads or is replaced', async () => {
+    const { ctx, lead, fiber } = await setup([])
+    await fiber.dispose()
+    const first = await ctx.plugin(toolTeam, {
+      interrupt: true,
+      backends: { legacy: { provider: 'spawn', context: 'fresh' } },
+    })
+    const retained = new Map(projectTeamNativeTools(ctx, lead).map(tool => [tool.name, tool]))
+    const retainedSpawn = retained.get('spawn_teammate')
+    const retainedInterrupt = retained.get('interrupt_agent')
+    if (retainedSpawn === undefined || retainedInterrupt === undefined) throw new Error('native Lead tools missing')
+    const interruptSpy = vi.spyOn(ctx.agentTeams, 'interrupt')
+
+    await first.dispose()
+    expect(projectTeamNativeTools(ctx, lead).map(tool => tool.name))
+      .toEqual(['send_message', 'list_agents', 'wait_agent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update'])
+    await expect(retainedSpawn.handler({
+      name: 'stale-worker', description: 'must not exist', prompt: 'never', backend: 'legacy',
+    }, { signal: SIGNAL })).rejects.toThrow('no longer active')
+    await expect(retainedInterrupt.handler({ target: 'lead' }, { signal: SIGNAL })).rejects.toThrow('no longer active')
+    expect(interruptSpy).not.toHaveBeenCalled()
+    expect(ctx.agentTeams.listMembers(lead).map(member => member.name)).toEqual(['lead'])
+
+    // HMR replacement: the new generation advertises only its own aliases and
+    // cannot execute the unloaded generation's alias, while retained old
+    // descriptors stay revoked.
+    await ctx.plugin(toolTeam, {
+      interrupt: true,
+      backends: { fresh: { provider: 'spawn', context: 'fresh' } },
+    })
+    const replaced = new Map(projectTeamNativeTools(ctx, lead).map(tool => [tool.name, tool]))
+    const freshSpawn = replaced.get('spawn_teammate')
+    if (freshSpawn === undefined) throw new Error('replacement native Lead tools missing')
+    const backend = ((freshSpawn.inputSchema as { properties?: Record<string, { enum?: readonly string[] }> })
+      .properties?.backend)?.enum
+    expect(backend).toEqual(['fresh'])
+    await expect(freshSpawn.handler({
+      name: 'old-alias-worker', description: 'must fail', prompt: 'never', backend: 'legacy',
+    }, { signal: SIGNAL })).rejects.toThrow('unknown teammate backend')
+    await expect(retainedSpawn.handler({
+      name: 'stale-worker', description: 'must not exist', prompt: 'never', backend: 'fresh',
+    }, { signal: SIGNAL })).rejects.toThrow('no longer active')
+    expect(ctx.agentTeams.listMembers(lead).map(member => member.name)).toEqual(['lead'])
   })
 
   it('uses configured fresh and fork provider names', async () => {
