@@ -34,8 +34,8 @@ export interface NativeAgentBinding {
   readonly nativeSessionId: string
   /** Absolute native executable path selected by the host. */
   readonly executable: string
-  /** Absolute CLAUDE_CONFIG_DIR for the authenticated instance. */
-  readonly configDir: string
+  /** Absolute CLAUDE_CONFIG_DIR, or null when deleted to select native defaults. */
+  readonly configDir: string | null
   /** Explicit native non-interactive permission mode. */
   readonly permissionMode: string
   /** Whether the selected live Claude configuration was loaded for this instance. */
@@ -131,8 +131,10 @@ function isBinding(value: unknown): value is NativeAgentBinding {
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
   if (record['version'] !== NATIVE_EXECUTION_EVENT_VERSION || record['runtime'] !== 'claude') return false
-  if (!['instance', 'nativeSessionId', 'executable', 'configDir', 'permissionMode']
+  if (!['instance', 'nativeSessionId', 'executable', 'permissionMode']
     .every(field => typeof record[field] === 'string' && (record[field]).length > 0)) return false
+  const configDir = record['configDir']
+  if (configDir !== null && (typeof configDir !== 'string' || configDir.length === 0)) return false
   if (record['userConfiguration'] !== 'include' && record['userConfiguration'] !== 'exclude') return false
   for (const optional of ['model', 'effort']) {
     const field = record[optional]
@@ -223,7 +225,7 @@ const stateSchema: zod.ZodType<NativeOarExecutionState> = zod.object({
 /** Projection folding native binding, dispatch, and surface message records. */
 export const nativeOarProjectionDefinition = {
   key: 'nativeOarExecution',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema,
   init: (_header, inheritedEventCount) => ({
     foldFrom: inheritedEventCount,
@@ -269,7 +271,7 @@ export function readNativeBinding(state: NativeOarExecutionState): NativeAgentBi
 export function bindingMatchesConfig(binding: NativeAgentBinding, config: {
   readonly instance: string
   readonly executable: string
-  readonly configDir: string
+  readonly configDir: string | null
   readonly permissionMode: string
   /** Whether the selected live Claude configuration was loaded for this native instance. */
   readonly userConfiguration: 'include' | 'exclude'

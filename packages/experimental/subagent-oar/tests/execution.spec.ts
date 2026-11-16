@@ -6,9 +6,10 @@
  * @module dsh-experimental-subagent-oar/tests/execution
  */
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -16,6 +17,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { scriptedRuntime } from '@botiverse/oar/testing'
+import { claudeRuntime } from '@botiverse/oar/runtimes/claude'
 import type { Runtime, SessionOptions } from '@botiverse/oar'
 import { nativeOarProjectionDefinition } from '../src/native-events.ts'
 import {
@@ -99,6 +101,16 @@ function eventTypes(agent: Agent): string[] {
 }
 
 describe('native executor configuration', () => {
+  it('requires a config directory choice and accepts explicit native defaults', () => {
+    expect(ConfigSchema({ ...CONFIG, configDir: null })).toMatchObject({ configDir: null })
+    const { configDir: _configDir, ...omitted } = CONFIG
+    expect(() => { Reflect.apply(ConfigSchema, undefined, [omitted]) }).toThrow(/configDir/u)
+    expect(() => ConfigSchema({ ...CONFIG, configDir: '' })).toThrow(/configDir/u)
+    expect(() => ConfigSchema({ ...CONFIG, configDir: 42 } as never)).toThrow(/configDir/u)
+    const { runtime } = capturingRuntime((turn) => { turn.say('unused') })
+    expect(() => createOarClaudeExecutor(new Context(), { ...CONFIG, configDir: 'relative' }, runtime)).toThrow(/absolute/u)
+  })
+
   it('requires an explicit user-configuration choice', () => {
     const invalid = {
       instance: 'claude-work',
@@ -115,7 +127,7 @@ describe('native executor configuration', () => {
 })
 
 describe('OAR native execution executor', () => {
-  it('opens one native session, logs durable dispatch, and settles a text-only assistant message', async () => {
+  it.each([null, '/home/tester/.claude-alt'])('serves Team tools and logs the native binding with configDir %s', async (configDir) => {
     const { ctx, agent } = await harness()
     ctx.provide('nativeExecutionContext', {
       systemPrompt: () => 'You are teammate native.',
@@ -128,7 +140,8 @@ describe('OAR native execution executor', () => {
       }],
     })
     const { runtime, opens } = capturingRuntime((turn) => { turn.say('native answer') })
-    const executor = createOarClaudeExecutor(ctx, CONFIG, runtime)
+    const executor = createOarClaudeExecutor(ctx, { ...CONFIG, configDir }, runtime)
+    onTestFinished(() => executor.dispose())
     const message = createUserMessage({ content: [{ type: 'text', text: 'do it' }], source: { kind: 'user' } })
     agent.session.append('user/message', message, { surfaceOp: 'append' })
     await expect(executor.execute(agent, input([message]))).resolves.toEqual({ kind: 'completed' })
@@ -139,6 +152,7 @@ describe('OAR native execution executor', () => {
       expect(binding.data).toMatchObject({
         runtime: 'claude',
         instance: 'claude-work',
+        configDir,
         nativeSessionId: expect.any(String) as string,
         permissionMode: 'dontAsk',
         userConfiguration: 'exclude',
@@ -163,7 +177,7 @@ describe('OAR native execution executor', () => {
     expect(eventTypes(agent)).not.toContain('request/header')
     expect(opens).toHaveLength(1)
     expect(opens[0]).toMatchObject({
-      env: { CLAUDE_CONFIG_DIR: '/home/tester/.claude' },
+      env: { CLAUDE_CONFIG_DIR: configDir },
       launchArgs: ['--permission-mode', 'dontAsk', '--allowedTools', 'mcp__dsh-team__list_agents'],
       appendSystemPrompt: 'You are teammate native.',
     })
@@ -171,10 +185,45 @@ describe('OAR native execution executor', () => {
     await executor.dispose()
   })
 
-  it('resumes the persisted native session id instead of opening a new conversation', async () => {
+  it.each([null, '/home/tester/.claude-alt'])('applies configDir %s to real probe, auth, and session processes', async (configDir) => {
+    const root = mkdtempSync(join(tmpdir(), 'native-config-'))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) })
+    const script = fileURLToPath(new URL('./fixtures/environment-probe.mjs', import.meta.url))
+    const executable = join(root, process.platform === 'win32' ? 'claude.cmd' : 'claude')
+    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+    writeFileSync(executable, process.platform === 'win32'
+      ? `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`
+      : `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`)
+    if (process.platform !== 'win32') chmodSync(executable, 0o700)
+    const capture = join(root, 'observations.jsonl')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    vi.stubEnv('OAR_CAPTURE_PATH', capture)
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '/inherited/wrong-account')
+    vi.stubEnv('ANTHROPIC_API_KEY', 'fixture-key-must-not-reach-child')
+    const { ctx, agent } = await harness()
+    const executor = createOarClaudeExecutor(ctx, { ...CONFIG, executable, configDir }, claudeRuntime)
+    onTestFinished(() => executor.dispose())
+    const message = createUserMessage({ content: [{ type: 'text', text: 'check environment' }], source: { kind: 'user' } })
+    agent.session.append('user/message', message, { surfaceOp: 'append' })
+    await expect(executor.execute(agent, input([message]))).resolves.toEqual({ kind: 'completed' })
+    await executor.dispose()
+    const observations = readFileSync(capture, 'utf8').trim().split('\n').map(line => JSON.parse(line) as {
+      kind: string
+      environment: Record<string, string | null>
+    })
+    expect(observations.map(entry => entry.kind)).toEqual(['probe', 'auth', 'session'])
+    for (const observation of observations) {
+      expect(observation.environment.CLAUDE_CONFIG_DIR).toBe(configDir)
+      expect(observation.environment.ANTHROPIC_API_KEY).toBeNull()
+    }
+    expect(process.env.CLAUDE_CONFIG_DIR).toBe('/inherited/wrong-account')
+  })
+
+  it.each([null, '/home/tester/.claude-alt'])('resumes the persisted native session with configDir %s', async (configDir) => {
+    const config = { ...CONFIG, configDir }
     const { ctx, agent } = await harness()
     const { runtime, opens } = capturingRuntime((turn) => { turn.say('first') })
-    const first = createOarClaudeExecutor(ctx, CONFIG, runtime)
+    const first = createOarClaudeExecutor(ctx, config, runtime)
     const message = createUserMessage({ content: [{ type: 'text', text: 'one' }], source: { kind: 'user' } })
     agent.session.append('user/message', message, { surfaceOp: 'append' })
     await first.execute(agent, input([message]))
@@ -182,7 +231,7 @@ describe('OAR native execution executor', () => {
     expect(binding).toBeDefined()
     await first.dispose()
 
-    const second = createOarClaudeExecutor(ctx, CONFIG, runtime)
+    const second = createOarClaudeExecutor(ctx, config, runtime)
     const next = createUserMessage({ content: [{ type: 'text', text: 'two' }], source: { kind: 'user' } })
     agent.session.append('user/message', next, { surfaceOp: 'append' })
     await second.execute(agent, input([next]))
@@ -190,7 +239,33 @@ describe('OAR native execution executor', () => {
     const opened = agent.session.snapshotEvents().find(event => event.type === 'native/agent-binding')
     if (opened?.type === 'native/agent-binding') expect(opens[1]?.resume).toBe(opened.data.nativeSessionId)
     expect(opens[0]?.userConfiguration).toBe('exclude')
+    expect(opens.map(open => open.env?.CLAUDE_CONFIG_DIR)).toEqual([configDir, configDir])
+    expect(binding?.data).toMatchObject({ configDir })
     await second.dispose()
+  })
+
+  it.each([
+    [null, '/home/tester/.claude-alt'],
+    ['/home/tester/.claude-alt', null],
+    ['/home/tester/.claude', null],
+  ])('rejects an account-directory switch from %s to %s before any native I/O', async (previous, configDir) => {
+    const { ctx, agent } = await harness()
+    agent.session.append('native/agent-binding', {
+      ...CONFIG, version: 1, runtime: 'claude', nativeSessionId: 'bound-native', configDir: previous,
+    })
+    const { runtime, opens } = capturingRuntime((turn) => { turn.say('must not run') })
+    const installation = vi.spyOn(runtime, 'installation')
+    const auth = vi.spyOn(runtime, 'authStatus')
+    const executor = createOarClaudeExecutor(ctx, { ...CONFIG, configDir }, runtime)
+    onTestFinished(() => executor.dispose())
+    const message = createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } })
+    agent.session.append('user/message', message, { surfaceOp: 'append' })
+    await expect(executor.execute(agent, input([message]))).rejects.toMatchObject({
+      stage: 'resume', category: 'instance-mismatch',
+    })
+    expect(installation).not.toHaveBeenCalled()
+    expect(auth).not.toHaveBeenCalled()
+    expect(opens).toHaveLength(0)
   })
 
   it('refuses an ambiguous previous dispatch instead of replaying it', async () => {
@@ -233,7 +308,22 @@ describe('OAR native execution executor', () => {
     }
   })
 
-  it('reads a restored Session through the projection registry after cold restore', async () => {
+  it('rejects omitted, empty, and nonstring config directories in persisted bindings and checkpoints', async () => {
+    const { agent } = await harness()
+    const valid = agent.session.append('native/agent-binding', {
+      ...CONFIG, version: 1, runtime: 'claude', nativeSessionId: 'bound-native',
+    })
+    const state = nativeOarProjectionDefinition.init(agent.session.header, SessionLogOffset(0))
+    const { configDir: _configDir, ...withoutDirectory } = valid.data
+    for (const data of [withoutDirectory, { ...valid.data, configDir: '' }, { ...valid.data, configDir: 42 }]) {
+      expect(() => {
+        Reflect.apply(nativeOarProjectionDefinition.apply, undefined, [state, { ...valid, data }])
+      }).toThrow(/malformed/u)
+      expect(nativeOarProjectionDefinition.stateSchema.safeParse({ ...state, binding: data }).success).toBe(false)
+    }
+  })
+
+  it.each([null, '/home/tester/.claude-alt'])('reads configDir %s through the projection registry after cold restore', async (configDir) => {
     const { ctx, agent } = await harness()
     const message = createUserMessage({ content: [{ type: 'text', text: 'restored prompt' }], source: { kind: 'user' } })
     agent.session.append('user/message', message, { surfaceOp: 'append' })
@@ -243,7 +333,7 @@ describe('OAR native execution executor', () => {
       instance: 'claude-work',
       nativeSessionId: 'native-cold',
       executable: '/usr/local/bin/claude',
-      configDir: '/home/tester/.claude',
+      configDir,
       permissionMode: 'dontAsk',
       userConfiguration: 'exclude',
     })
@@ -262,6 +352,7 @@ describe('OAR native execution executor', () => {
     try {
       const state = handle.stateOf(restored)
       expect(state.binding?.nativeSessionId).toBe('native-cold')
+      expect(state.binding?.configDir).toBe(configDir)
       expect(state.dispatches).toHaveLength(1)
       expect(state.userMessages.map(entry => entry.id)).toEqual([message.id])
     } finally {
@@ -303,7 +394,7 @@ describe('OAR native execution executor', () => {
     }
   })
 
-  it('restores cached projection state through the registry checkpoint and rejects a truncated tail', async () => {
+  it.each([null, '/home/tester/.claude-alt'])('restores cached configDir %s and rejects a truncated tail', async (configDir) => {
     const { ctx, agent } = await harness()
     const message = createUserMessage({ content: [{ type: 'text', text: 'checkpoint prompt' }], source: { kind: 'user' } })
     agent.session.append('user/message', message, { surfaceOp: 'append' })
@@ -313,7 +404,7 @@ describe('OAR native execution executor', () => {
       instance: 'claude-work',
       nativeSessionId: 'native-checkpoint',
       executable: '/usr/local/bin/claude',
-      configDir: '/home/tester/.claude',
+      configDir,
       permissionMode: 'dontAsk',
       userConfiguration: 'exclude',
     })
@@ -323,6 +414,14 @@ describe('OAR native execution executor', () => {
     const handle = await projections.register(nativeOarProjectionDefinition)
     try {
       const checkpoint = projections.checkpoint(agent.session)
+      const cachedRow = checkpoint['nativeOarExecution']
+      if (cachedRow === undefined) throw new Error('checkpoint row missing')
+      const stale = { ...checkpoint, nativeOarExecution: { ...cachedRow, ver: 1 } }
+      expect(projections.restoreFloor(stale)).toBe(0)
+      const rebuilt = projections.restore(
+        stale, agent.session.snapshotEvents(), SessionLogOffset(0), agent.session.header, SessionLogOffset(0),
+      )
+      expect(rebuilt.checkpoint['nativeOarExecution']).toEqual(cachedRow)
       const floor = projections.restoreFloor(checkpoint)
       expect(floor).toBeDefined()
       const events = agent.session.snapshotEvents()
@@ -337,6 +436,7 @@ describe('OAR native execution executor', () => {
       expect(row).toBeDefined()
       const state = row === undefined ? undefined : nativeOarProjectionDefinition.stateSchema.parse(row.val)
       expect(state?.binding?.nativeSessionId).toBe('native-checkpoint')
+      expect(state?.binding?.configDir).toBe(configDir)
       expect(state?.dispatches).toHaveLength(1)
       expect(() => projections.restore(checkpoint, [], SessionLogOffset(2), agent.session.header, SessionLogOffset(0)))
         .toThrow(/re-read from seq 0/u)
@@ -458,7 +558,9 @@ describe('OAR native execution executor', () => {
     const { ctx } = await harness()
     const projections = ctx.get('sessionProjections')
     if (projections === undefined) throw new Error('test composition has no session projections')
-    const conflicting = await projections.register({ ...nativeOarProjectionDefinition, stateVersion: 2 })
+    const conflicting = await projections.register({
+      ...nativeOarProjectionDefinition, stateVersion: nativeOarProjectionDefinition.stateVersion + 1,
+    })
     try {
       const { runtime } = capturingRuntime((turn) => { turn.say('unused') })
       const executor = createOarClaudeExecutor(ctx, CONFIG, runtime)

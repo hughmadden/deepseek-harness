@@ -85,8 +85,8 @@ export interface Config {
   readonly instance: string
   /** Absolute native `claude` executable path. */
   readonly executable: string
-  /** Absolute, already-authenticated CLAUDE_CONFIG_DIR for this instance. */
-  readonly configDir: string
+  /** Absolute authenticated CLAUDE_CONFIG_DIR, or null to delete it and use native defaults. */
+  readonly configDir: string | null
   /** Explicit native non-interactive permission mode; never OAR's silent bypass default. */
   readonly permissionMode: typeof NATIVE_CLAUDE_PERMISSION_MODES[number]
   /**
@@ -120,10 +120,12 @@ export interface Config {
   readonly nativeToolAllowlist?: string[]
 }
 
-export const Config: z<Config> = z.object({
+type ConfigInput = Omit<Config, 'configDir'> & { readonly configDir?: string | null }
+
+export const Config: z<Config> = z.transform<z<ConfigInput>, Config>(z.object({
   instance: z.string().min(1).required(),
   executable: z.string().min(1).required(),
-  configDir: z.string().min(1).required(),
+  configDir: z.union([z.string().min(1), z.const(null)]),
   permissionMode: z.union([...NATIVE_CLAUDE_PERMISSION_MODES]).required(),
   userConfiguration: z.union([z.const('include'), z.const('exclude')]).required(),
   model: z.string().min(1),
@@ -132,6 +134,10 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
   evidenceProvider: z.string().min(1).default('native-claude'),
   nativeToolAllowlist: z.array(z.string().min(1)).required(false),
+}), (config) => {
+  // Schemastery's required() rejects null as well as omission.
+  if (config.configDir === undefined) throw new Error('configDir must be explicitly null or an absolute path')
+  return { ...config, configDir: config.configDir }
 })
 
 /** MCP content returned by one host-served native tool. */
@@ -347,7 +353,7 @@ async function boundedTeardown(operation: Promise<unknown>, graceMs = 2_000): Pr
   }
 }
 
-/** Build the native environment overlay: the instance directory plus credential routing policy. */
+/** Build the native environment overlay: explicit directory or deletion, plus credential routing policy. */
 function nativeEnvironment(config: Config): NonNullable<SessionOptions['env']> {
   const env: Record<string, string | null> = { CLAUDE_CONFIG_DIR: config.configDir }
   if (config.allowAmbientCredentials !== true) {
@@ -1079,8 +1085,8 @@ export function createOarClaudeExecutor(
   config: Config,
   runtime: Runtime,
 ): OarClaudeExecutor {
-  if (!isAbsolute(config.executable) || !isAbsolute(config.configDir)) {
-    throw new Error('experimental-subagent-oar-execution: executable and configDir must be absolute paths')
+  if (!isAbsolute(config.executable) || (config.configDir !== null && !isAbsolute(config.configDir))) {
+    throw new Error('experimental-subagent-oar-execution: executable must be absolute; configDir must be null or an absolute path')
   }
   if (!NATIVE_CLAUDE_PERMISSION_MODES.includes(config.permissionMode)) {
     throw new Error(`experimental-subagent-oar-execution: permissionMode must be one of ${NATIVE_CLAUDE_PERMISSION_MODES.join(', ')}`)

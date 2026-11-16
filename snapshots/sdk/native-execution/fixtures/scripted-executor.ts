@@ -309,7 +309,7 @@ export async function apply(ctx: Context): Promise<void> {
   const service = createOarClaudeExecutor(ctx, {
     instance: 'native-fixture',
     executable: '/native-fixture/scripted-oar',
-    configDir: '/native-fixture/.claude',
+    configDir: null,
     permissionMode: 'dontAsk',
     userConfiguration: 'exclude',
   }, memberRuntime())

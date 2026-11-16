@@ -1,0 +1,23 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:native/agent-binding","kind":"event","event":"native/agent-binding","surface":false,"digest":"92d0c8a49b2bd7e580ac63ef36886b4a3abe6fae32aaddb4002f5d5c5714236d"}
+  ],
+  "types": [],
+  "nodes": {
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "12cd879e607a021a": {"kind":"literal","value":"exclude"},
+    "318ea9f3c8ee851a": {"kind":"literal","value":"claude"},
+    "3c4ca0d9d5adde0c": {"kind":"object","properties":[{"name":"configDir","type":"799231ac91869a66","optional":false},{"name":"effort","type":"4cd48f3e5108bd6e","optional":true},{"name":"executable","type":"4cd48f3e5108bd6e","optional":false},{"name":"instance","type":"4cd48f3e5108bd6e","optional":false},{"name":"model","type":"4cd48f3e5108bd6e","optional":true},{"name":"nativeSessionId","type":"4cd48f3e5108bd6e","optional":false},{"name":"nativeToolAllowlist","type":"93c33d9687613293","optional":true},{"name":"permissionMode","type":"4cd48f3e5108bd6e","optional":false},{"name":"runtime","type":"318ea9f3c8ee851a","optional":false},{"name":"userConfiguration","type":"6d156cc5f5e9388d","optional":false},{"name":"version","type":"f88f1b7b6bb733f6","optional":false}],"indices":[]},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "6d156cc5f5e9388d": {"kind":"union","types":["12cd879e607a021a","d314e4c1b0953958"]},
+    "799231ac91869a66": {"kind":"union","types":["4cd48f3e5108bd6e","938f7c7357bc403e"]},
+    "92d0c8a49b2bd7e5": {"kind":"object","properties":[{"name":"data","type":"3c4ca0d9d5adde0c","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"969a71d6933b9b17","optional":false}],"indices":[]},
+    "938f7c7357bc403e": {"kind":"primitive","type":"null"},
+    "93c33d9687613293": {"kind":"array","element":"4cd48f3e5108bd6e"},
+    "969a71d6933b9b17": {"kind":"literal","value":"native/agent-binding"},
+    "d314e4c1b0953958": {"kind":"literal","value":"include"},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true},
+    "f88f1b7b6bb733f6": {"kind":"literal","value":1}
+  }
+}

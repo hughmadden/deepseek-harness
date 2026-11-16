@@ -5,20 +5,24 @@ import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2)
 const probe = args.includes('--version') || args.includes('--help')
+const auth = args[0] === 'auth'
 const names = [
   'OAR_FIXTURE_API_TOKEN', 'DSH_OAR_FIXTURE_ID', 'OAR_FIXTURE_KEEP',
   'OAR_FIXTURE_EXPLICIT_TOKEN', 'OAR_FIXTURE_DELETE',
   'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION',
   'CLAUDE_CODE_HOST_WORKTREE_FENCE', 'TRACEPARENT',
+  'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY',
 ]
 appendFileSync(process.env.OAR_CAPTURE_PATH, `${JSON.stringify({
-  kind: probe ? 'probe' : 'session',
+  kind: probe ? 'probe' : auth ? 'auth' : 'session',
   runtime: process.env.OAR_FIXTURE_RUNTIME,
   args,
   environment: Object.fromEntries(names.map(name => [name, process.env[name] ?? null])),
 })}\n`)
 if (probe) {
   process.stdout.write('fixture 1.0.0\n')
+} else if (auth) {
+  process.stdout.write(`${JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'team' })}\n`)
 } else {
   const lines = createInterface({ input: process.stdin })
   const emit = value => process.stdout.write(`${JSON.stringify(value)}\n`)

@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: b1f3d134be950cbe
-  zh: b0b1c5399a0119c9
+  en: d31332fcd765c90c
+  zh: 91fc1e045c70fab9
 /session-persistence-event-catalog/event-envelope:
   en: 56414ffd00cdc32a
   zh: 6dc11eb013e95e41
@@ -1191,11 +1191,11 @@
   en: 5f9154ca34235ab9
   zh: a833105910ebfa82
 /session-persistence-event-catalog/resolved-persistence-types/modelselection:
-  en: 3fcd3cc11c101052
-  zh: 04286e49384f6587
+  en: 9f0ba953c7d47eba
+  zh: 99d9512d42862866
 /session-persistence-event-catalog/resolved-persistence-types/nativeagentbinding:
-  en: 74d6108ecd8944d3
-  zh: 9a2842a1b722c555
+  en: 0f71093518835311
+  zh: 90fd5dd8bb20b389
 /session-persistence-event-catalog/resolved-persistence-types/nativedispatchstate:
   en: c0a8c4367245d042
   zh: bb8aee5dceac41ed
@@ -1428,12 +1428,15 @@
   en: 2d65917e90560620
   zh: 55be6eccac1abad3
 /session-persistence-event-catalog/resolved-persistence-types/union-2-variants~3:
-  en: a7d247c3fe0e718d
-  zh: a83fb460802f5d23
+  en: 1c0c2d1bfc8d2f5c
+  zh: a414278d9a3e6a11
 /session-persistence-event-catalog/resolved-persistence-types/union-2-variants~4:
+  en: 17dce86d08c96931
+  zh: aa25add6f86a533f
+/session-persistence-event-catalog/resolved-persistence-types/union-2-variants~5:
   en: 4318d8c6211d4e95
   zh: d08f3f8c11c32506
-/session-persistence-event-catalog/resolved-persistence-types/union-2-variants~5:
+/session-persistence-event-catalog/resolved-persistence-types/union-2-variants~6:
   en: 5a1af9849b0967ea
   zh: 1085d793bbc47360
 /session-persistence-event-catalog/resolved-persistence-types/union-3-variants:
@@ -2103,11 +2106,11 @@
   en: c0ad371b1f636530
   zh: 6b79634088e8d9da
 /session-persistence-event-catalog/resolved-persistence-types/type-model-selection:
-  en: c9521fdea1f8fca5
-  zh: 2690639b3465c0cc
+  en: 9c2207bd9f150af8
+  zh: aaaf2a5886c7e981
 /session-persistence-event-catalog/resolved-persistence-types/type-native-agent-binding:
-  en: 958d1293ab3b97b9
-  zh: 19372d4ba4aa6543
+  en: 56f4e841543dc084
+  zh: cad5f9be1bfd6bda
 /session-persistence-event-catalog/resolved-persistence-types/type-native-input-dispatch:
   en: aefd9139ebc932cc
   zh: b58379ce41d5a517

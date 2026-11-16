@@ -49,7 +49,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
 | `event:model/selection` | event | `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc` | [`{ type: "model/selection" }`](#persistence-type-sha256-35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc) |
-| `event:native/agent-binding` | event | `5f4d3eb47a0c4339c3d47c870cc54e6000718507b7b20d1861e170a4f6e4cb5a` | [`{ type: "native/agent-binding" }`](#persistence-type-sha256-5f4d3eb47a0c4339c3d47c870cc54e6000718507b7b20d1861e170a4f6e4cb5a) |
+| `event:native/agent-binding` | event | `92d0c8a49b2bd7e580ac63ef36886b4a3abe6fae32aaddb4002f5d5c5714236d` | [`{ type: "native/agent-binding" }`](#persistence-type-sha256-92d0c8a49b2bd7e580ac63ef36886b4a3abe6fae32aaddb4002f5d5c5714236d) |
 | `event:native/input-dispatch` | event | `a25ac29295794f25aa4a21277f8c8d2d6eb3c2058683fdfb8d06d6735d90b0fe` | [`{ type: "native/input-dispatch" }`](#persistence-type-sha256-a25ac29295794f25aa4a21277f8c8d2d6eb3c2058683fdfb8d06d6735d90b0fe) |
 | `event:native/system-instruction` | event | `57a9e7a776956325de40a5c3cd5f105811ec333e1bf8b440063cdee71b4b8b27` | [`{ type: "native/system-instruction" }`](#persistence-type-sha256-57a9e7a776956325de40a5c3cd5f105811ec333e1bf8b440063cdee71b4b8b27) |
 | `event:permission/preset` | event | `5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b` | [`{ type: "permission/preset" }`](#persistence-type-sha256-5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b) |
@@ -4497,7 +4497,7 @@ Sources: [`packages/core/agent/src/types.ts:79`](../packages/core/agent/src/type
 | `provider` | required | `string` |
 | `reasoningEffort` | optional | `string` |
 
-<a id="persistence-type-sha256-30676c6dfcb71cff94c5a01e06c2ec6ad74cd73f00e4a8862a567ea3a0e17034"></a>
+<a id="persistence-type-sha256-3c4ca0d9d5adde0c4bee5d9ea88b46a5e002cfa31f02e75eaf047132c306059a"></a>
 
 <a id="persistence-type-nativeagentbinding"></a>
 
@@ -4505,13 +4505,13 @@ Sources: [`packages/core/agent/src/types.ts:79`](../packages/core/agent/src/type
 
 ### `NativeAgentBinding`
 
-SHA-256: `30676c6dfcb71cff94c5a01e06c2ec6ad74cd73f00e4a8862a567ea3a0e17034`
+SHA-256: `3c4ca0d9d5adde0c4bee5d9ea88b46a5e002cfa31f02e75eaf047132c306059a`
 
 Sources: [`packages/experimental/subagent-oar/src/native-events.ts:26`](../packages/experimental/subagent-oar/src/native-events.ts)
 
 | Property | Presence | Type |
 |---|---|---|
-| `configDir` | required | `string` |
+| `configDir` | required | [`union (2 variants)`](#persistence-type-sha256-799231ac91869a6695666505343003905638e1b4d11349bff953d4dbfe3191ba) |
 | `effort` | optional | `string` |
 | `executable` | required | `string` |
 | `instance` | required | `string` |
@@ -5905,6 +5905,17 @@ One of:
 
 - `"exclude"`
 - `"include"`
+
+<a id="persistence-type-sha256-799231ac91869a6695666505343003905638e1b4d11349bff953d4dbfe3191ba"></a>
+
+### `union (2 variants)`
+
+SHA-256: `799231ac91869a6695666505343003905638e1b4d11349bff953d4dbfe3191ba`
+
+One of:
+
+- `null`
+- `string`
 
 <a id="persistence-type-sha256-824a4aad44a54e245c67196817d67946734a2dc0eee0b0b6834a5b2a6ef352ce"></a>
 
@@ -8804,17 +8815,17 @@ SHA-256: `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc`
 | `time` | required | `number` |
 | `type` | required | `"model/selection"` |
 
-<a id="persistence-type-sha256-5f4d3eb47a0c4339c3d47c870cc54e6000718507b7b20d1861e170a4f6e4cb5a"></a>
+<a id="persistence-type-sha256-92d0c8a49b2bd7e580ac63ef36886b4a3abe6fae32aaddb4002f5d5c5714236d"></a>
 
 <a id="persistence-type-eventnativeagent-binding"></a>
 
 ### `{ type: "native/agent-binding" }`
 
-SHA-256: `5f4d3eb47a0c4339c3d47c870cc54e6000718507b7b20d1861e170a4f6e4cb5a`
+SHA-256: `92d0c8a49b2bd7e580ac63ef36886b4a3abe6fae32aaddb4002f5d5c5714236d`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`NativeAgentBinding`](#persistence-type-sha256-30676c6dfcb71cff94c5a01e06c2ec6ad74cd73f00e4a8862a567ea3a0e17034) |
+| `data` | required | [`NativeAgentBinding`](#persistence-type-sha256-3c4ca0d9d5adde0c4bee5d9ea88b46a5e002cfa31f02e75eaf047132c306059a) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |
