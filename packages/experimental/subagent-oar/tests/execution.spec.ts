@@ -314,6 +314,7 @@ describe('OAR native execution executor', () => {
       ...CONFIG, version: 1, runtime: 'claude', nativeSessionId: 'bound-native',
     })
     const state = nativeOarProjectionDefinition.init(agent.session.header, SessionLogOffset(0))
+    if (valid.data.runtime !== 'claude') throw new Error('expected Claude binding')
     const { configDir: _configDir, ...withoutDirectory } = valid.data
     for (const data of [withoutDirectory, { ...valid.data, configDir: '' }, { ...valid.data, configDir: 42 }]) {
       expect(() => {
@@ -352,7 +353,8 @@ describe('OAR native execution executor', () => {
     try {
       const state = handle.stateOf(restored)
       expect(state.binding?.nativeSessionId).toBe('native-cold')
-      expect(state.binding?.configDir).toBe(configDir)
+      if (state.binding?.runtime !== 'claude') throw new Error('expected Claude binding')
+      expect(state.binding.configDir).toBe(configDir)
       expect(state.dispatches).toHaveLength(1)
       expect(state.userMessages.map(entry => entry.id)).toEqual([message.id])
     } finally {
@@ -436,7 +438,8 @@ describe('OAR native execution executor', () => {
       expect(row).toBeDefined()
       const state = row === undefined ? undefined : nativeOarProjectionDefinition.stateSchema.parse(row.val)
       expect(state?.binding?.nativeSessionId).toBe('native-checkpoint')
-      expect(state?.binding?.configDir).toBe(configDir)
+      if (state?.binding?.runtime !== 'claude') throw new Error('expected Claude binding')
+      expect(state.binding.configDir).toBe(configDir)
       expect(state?.dispatches).toHaveLength(1)
       expect(() => projections.restore(checkpoint, [], SessionLogOffset(2), agent.session.header, SessionLogOffset(0)))
         .toThrow(/re-read from seq 0/u)
@@ -839,6 +842,7 @@ describe('OAR native execution executor', () => {
     ])
     const binding = agent.session.snapshotEvents().find(event => event.type === 'native/agent-binding')
     if (binding?.type === 'native/agent-binding') {
+      if (binding.data.runtime !== 'claude') throw new Error('expected Claude binding')
       expect(binding.data.nativeToolAllowlist).toEqual(['Bash(pnpm test:*)', 'Read'])
     }
     await executor.dispose()

@@ -20,14 +20,14 @@ import { z as zod } from 'zod'
 export const NATIVE_EXECUTION_EVENT_VERSION = 1
 
 /** The native runtime that owns one child's execution. */
-export type NativeRuntimeId = 'claude'
+export type NativeRuntimeId = 'claude' | 'antigravity'
 
 /** One durable native instance binding for a native child Session. */
-export interface NativeAgentBinding {
+export interface NativeClaudeBinding {
   /** Record format version ({@link NATIVE_EXECUTION_EVENT_VERSION}). */
   readonly version: typeof NATIVE_EXECUTION_EVENT_VERSION
   /** Native runtime family. */
-  readonly runtime: NativeRuntimeId
+  readonly runtime: 'claude'
   /** Host-configured instance alias; evidence only, never an account identity. */
   readonly instance: string
   /** Runtime-assigned native conversation id used by a later resume. */
@@ -47,6 +47,21 @@ export interface NativeAgentBinding {
   /** Native reasoning effort when the instance configuration fixed one. */
   readonly effort?: string
 }
+
+/** Antigravity binding excludes Claude-only account and tool policy fields. */
+export interface NativeAgyBinding {
+  readonly version: typeof NATIVE_EXECUTION_EVENT_VERSION
+  readonly runtime: 'antigravity'
+  readonly instance: string
+  readonly nativeSessionId: string
+  readonly executable: string
+  readonly permissionMode: 'dangerously-skip-permissions'
+  readonly model: 'gemini-4-neon'
+  readonly effort: 'high' | 'xhigh'
+}
+
+/** Runtime-tagged native identity; historical Claude records remain unchanged. */
+export type NativeAgentBinding = NativeClaudeBinding | NativeAgyBinding
 
 /**
  * One logical input's native dispatch state:
@@ -130,9 +145,16 @@ export interface NativeOarExecutionState {
 function isBinding(value: unknown): value is NativeAgentBinding {
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
-  if (record['version'] !== NATIVE_EXECUTION_EVENT_VERSION || record['runtime'] !== 'claude') return false
+  if (record['version'] !== NATIVE_EXECUTION_EVENT_VERSION) return false
+  if (record['runtime'] !== 'claude' && record['runtime'] !== 'antigravity') return false
   if (!['instance', 'nativeSessionId', 'executable', 'permissionMode']
     .every(field => typeof record[field] === 'string' && (record[field]).length > 0)) return false
+  if (record['runtime'] === 'antigravity') {
+    return record['permissionMode'] === 'dangerously-skip-permissions'
+      && record['model'] === 'gemini-4-neon'
+      && (record['effort'] === 'high' || record['effort'] === 'xhigh')
+      && !['configDir', 'userConfiguration', 'nativeToolAllowlist'].some(key => key in record)
+  }
   const configDir = record['configDir']
   if (configDir !== null && (typeof configDir !== 'string' || configDir.length === 0)) return false
   if (record['userConfiguration'] !== 'include' && record['userConfiguration'] !== 'exclude') return false
@@ -225,7 +247,7 @@ const stateSchema: zod.ZodType<NativeOarExecutionState> = zod.object({
 /** Projection folding native binding, dispatch, and surface message records. */
 export const nativeOarProjectionDefinition = {
   key: 'nativeOarExecution',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema,
   init: (_header, inheritedEventCount) => ({
     foldFrom: inheritedEventCount,
@@ -279,15 +301,15 @@ export function bindingMatchesConfig(binding: NativeAgentBinding, config: {
   readonly nativeToolAllowlist?: readonly string[]
   readonly model?: string
   readonly effort?: string
-}): boolean {
-  return binding.instance === config.instance
-    && binding.executable === config.executable
+} | Omit<NativeAgyBinding, 'version' | 'nativeSessionId'>): boolean {
+  if (binding.instance !== config.instance || binding.executable !== config.executable
+    || binding.permissionMode !== config.permissionMode || binding.model !== config.model
+    || binding.effort !== config.effort) return false
+  if ('runtime' in config) return binding.runtime === 'antigravity'
+  return binding.runtime === 'claude'
     && binding.configDir === config.configDir
-    && binding.permissionMode === config.permissionMode
     && binding.userConfiguration === config.userConfiguration
     && JSON.stringify(binding.nativeToolAllowlist ?? []) === JSON.stringify(config.nativeToolAllowlist ?? [])
-    && binding.model === config.model
-    && binding.effort === config.effort
 }
 
 /**

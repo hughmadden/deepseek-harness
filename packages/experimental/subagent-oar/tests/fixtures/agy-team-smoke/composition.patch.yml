@@ -1,0 +1,104 @@
+- id: headless-runner
+  disabled: true
+
+- id: agent-default-model
+  config:
+    provider: fixture-member
+    model: fixture-hang
+
+- id: session-persistence-jsonl
+  config:
+    root: !!js process.env.DSH_HOME + '/sessions'
+    compression: none
+
+- insert:
+    - id: agy-team-smoke-fixture-model
+      name: './fixture-model.mjs'
+
+    - id: agy-team-smoke-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: smoke-root
+
+    - id: agy-team-smoke-root-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: smoke-root
+        plugins: []
+
+    - id: agy-team-smoke-member-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: native-agy-neon-member
+        plugins:
+          - id: agy-team-smoke-member-native
+            name: 'cordis:group'
+            group: true
+            isolate:
+              agentStepExecutor: true
+              nativeExecutionContext: true
+            config:
+              - id: agy-team-smoke-member-executor
+                name: '@deepseek-ai/dsh-experimental-subagent-oar/execution'
+                config:
+                  runtime: antigravity
+                  instance: !!js process.env.DSH_AGY_TEAM_INSTANCE
+                  executable: !!js process.env.DSH_AGY_TEAM_EXECUTABLE
+                  permissionMode: dangerously-skip-permissions
+                  model: gemini-4-neon
+                  effort: high
+                  timeoutMs: 240000
+              - id: agy-team-smoke-member-context
+                name: '@deepseek-ai/dsh-experimental-agent-team/native-context'
+
+    - id: agy-team-smoke-lead-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: native-agy-neon-lead
+        plugins:
+          - id: agy-team-smoke-lead-native
+            name: 'cordis:group'
+            group: true
+            isolate:
+              agentStepExecutor: true
+              nativeExecutionContext: true
+            config:
+              - id: agy-team-smoke-lead-executor
+                name: '@deepseek-ai/dsh-experimental-subagent-oar/execution'
+                config:
+                  runtime: antigravity
+                  instance: !!js process.env.DSH_AGY_TEAM_INSTANCE
+                  executable: !!js process.env.DSH_AGY_TEAM_EXECUTABLE
+                  permissionMode: dangerously-skip-permissions
+                  model: gemini-4-neon
+                  effort: xhigh
+                  timeoutMs: 240000
+              - id: agy-team-smoke-lead-context
+                name: '@deepseek-ai/dsh-experimental-agent-team/native-context'
+
+    - id: agy-team-smoke-spawn-native
+      name: '@deepseek-ai/dsh-subagent-spawn-in-process'
+      config:
+        providerName: agy-native
+        inheritsParentAgentRoute: false
+        requiresAgentStepExecutor: true
+
+    - id: agy-team-smoke-team
+      name: '@deepseek-ai/dsh-experimental-agent-team'
+
+    - id: agy-team-smoke-team-tools
+      name: '@deepseek-ai/dsh-experimental-tool-agent-team'
+      config:
+        interrupt: true
+        backends:
+          agy-neon:
+            provider: agy-native
+            agentPreset: native-agy-neon-member
+            context: fresh
+          deterministic:
+            provider: spawn
+            agentPreset: smoke-root
+            context: fresh
+            agentOptions:
+              provider: fixture-member
+              model: fixture-hang

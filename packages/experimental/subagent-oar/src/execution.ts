@@ -1,7 +1,7 @@
 /**
- * The experimental OAR Claude step executor: one preset-scoped Agent step
- * executor that drives a native Claude CLI conversation over OAR's stream-json
- * session while the default loop keeps identity, turn/step boundaries, the
+ * The experimental OAR native step executor: one preset-scoped Agent step
+ * executor that drives Claude stream-json or Antigravity ACP sessions through
+ * OAR while the default loop keeps identity, turn/step boundaries, the
  * durable inbox, status, cancellation, and teardown.
  *
  * The native CLI owns authentication, its own agent loop, tools, and context.
@@ -36,12 +36,12 @@ import {
   type HostTool,
   type InstallationSnapshot,
   type Runtime,
-  type ServedMcpTools,
   type Session as OarSession,
   type SessionOptions,
   type TurnOutcome,
 } from '@botiverse/oar'
 import { awaitTurnEnd } from '@botiverse/oar/observe'
+import { wrapAgyMcp } from './agy-mcp.ts'
 import {
   NATIVE_EXECUTION_EVENT_VERSION,
   bindingMatchesConfig,
@@ -122,7 +122,7 @@ export interface Config {
 
 type ConfigInput = Omit<Config, 'configDir'> & { readonly configDir?: string | null }
 
-export const Config: z<Config> = z.transform<z<ConfigInput>, Config>(z.object({
+const ClaudeConfig: z<Config> = z.transform<z<ConfigInput>, Config>(z.object({
   instance: z.string().min(1).required(),
   executable: z.string().min(1).required(),
   configDir: z.union([z.string().min(1), z.const(null)]),
@@ -139,6 +139,50 @@ export const Config: z<Config> = z.transform<z<ConfigInput>, Config>(z.object({
   if (config.configDir === undefined) throw new Error('configDir must be explicitly null or an absolute path')
   return { ...config, configDir: config.configDir }
 })
+
+/** Native Antigravity policy; the CLI owns its existing login and configuration. */
+export interface AgyConfig {
+  readonly runtime: 'antigravity'
+  readonly instance: string
+  readonly executable: string
+  readonly permissionMode: 'dangerously-skip-permissions'
+  readonly model: 'gemini-4-neon'
+  readonly effort: 'high' | 'xhigh'
+  readonly timeoutMs?: number
+}
+
+/** Runtime-specific configuration accepted by the shared native executor. */
+export type ExecutionConfig = Config | AgyConfig
+
+/** Loader configuration retains the historical Claude form without a runtime tag. */
+export const Config: z<ExecutionConfig> = z.intersect([
+  z.transform(z.any(), (raw: unknown) => {
+    if (typeof raw !== 'object' || raw === null) throw new Error('native execution config must be an object')
+    const fields = Object.keys(raw)
+    if ('runtime' in raw) {
+      if (raw.runtime !== 'antigravity') throw new Error('unsupported native runtime')
+      const allowed = new Set(['runtime', 'instance', 'executable', 'permissionMode', 'model', 'effort', 'timeoutMs'])
+      if (fields.some(field => !allowed.has(field))) throw new Error('Antigravity config contains unsupported fields')
+    }
+    return {}
+  }),
+  z.union([
+    z.object({
+      runtime: z.const('antigravity').required(),
+      instance: z.string().min(1).required(),
+      executable: z.string().min(1).required(),
+      permissionMode: z.const('dangerously-skip-permissions').required(),
+      model: z.const('gemini-4-neon').required(),
+      effort: z.union([z.const('high'), z.const('xhigh')]).required(),
+      timeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
+    }),
+    ClaudeConfig,
+  ]),
+])
+
+function isAgy(config: object): config is AgyConfig {
+  return 'runtime' in config && config.runtime === 'antigravity'
+}
 
 /** MCP content returned by one host-served native tool. */
 export type NativeToolContent = { readonly type: 'text'; readonly text: string }
@@ -218,7 +262,9 @@ export class NativeExecutionError extends Error {
 
 /** One admitted native activation: the process session and its served tools. */
 /** Served Team endpoint plus the exact tool names the CLI must pre-approve. */
-interface ServedNativeTools extends ServedMcpTools {
+interface ServedNativeTools {
+  readonly server: NonNullable<SessionOptions['mcpServers']>[number]
+  close(): Promise<void>
   readonly serverName: string
   readonly toolNames: readonly string[]
 }
@@ -354,9 +400,16 @@ async function boundedTeardown(operation: Promise<unknown>, graceMs = 2_000): Pr
 }
 
 /** Build the native environment overlay: explicit directory or deletion, plus credential routing policy. */
-function nativeEnvironment(config: Config): NonNullable<SessionOptions['env']> {
-  const env: Record<string, string | null> = { CLAUDE_CONFIG_DIR: config.configDir }
-  if (config.allowAmbientCredentials !== true) {
+function nativeEnvironment(config: ExecutionConfig): NonNullable<SessionOptions['env']> {
+  const env: Record<string, string | null> = { CLAUDE_CONFIG_DIR: isAgy(config) ? null : config.configDir }
+  if (isAgy(config)) {
+    // OAR overlays process.env. Only OS/native-login location variables survive;
+    // no DSH credentials, alternate provider routes, or tokens cross to ACP/tools.
+    const allowed = new Set(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'TZ', 'TMPDIR', 'TMP', 'TEMP',
+      'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'DBUS_SESSION_BUS_ADDRESS', 'GEMINI_HOME'])
+    for (const name of Object.keys(process.env)) if (!allowed.has(name) && !/^LC_[A-Z_]+$/u.test(name)) env[name] = null
+  }
+  if (isAgy(config) || config.allowAmbientCredentials !== true) {
     for (const name of AMBIENT_NATIVE_AUTH_ENV) env[name] = null
   }
   return env
@@ -366,12 +419,18 @@ function nativeEnvironment(config: Config): NonNullable<SessionOptions['env']> {
 async function assertFirstPartyAuth(
   runtime: Runtime,
   installation: AvailableInstallation,
-  config: Config,
+  config: ExecutionConfig,
 ): Promise<void> {
-  if (config.allowAmbientCredentials === true) return
+  if (!isAgy(config) && config.allowAmbientCredentials === true) return
   if (runtime.authStatus === undefined) throw new NativeExecutionError('installation', 'auth-status-unavailable')
   const status = await runtime.authStatus(installation, { env: nativeEnvironment(config) })
   if (status.kind !== 'logged_in') throw new NativeExecutionError('installation', 'not-logged-in')
+  // The pinned Antigravity adapter asks `agy models`; it never reads credentials
+  // and provides no account metadata. Refuse any other status evidence.
+  if (isAgy(config)) {
+    if (status.source !== 'agy models') throw new NativeExecutionError('installation', 'unverified-native-login')
+    return
+  }
   const account = status.account
   // OAR's Claude projection marks `claude.ai` OAuth/subscription sign-in as
   // credential "account" + metering "plan"; require exactly that affirmative
@@ -386,15 +445,27 @@ async function assertFirstPartyAuth(
 }
 
 /** Read the OAR installation for the configured instance without account I/O. */
-async function probeInstallation(runtime: Runtime, config: Config): Promise<InstallationSnapshot> {
+async function probeInstallation(runtime: Runtime, config: ExecutionConfig): Promise<InstallationSnapshot> {
+  let installation: InstallationSnapshot | undefined
   try {
-    const installation = await runtime.installation?.({
-      env: { ...nativeEnvironment(config), OAR_CLAUDE_BIN: config.executable },
+    installation = await runtime.installation?.({
+      env: { ...nativeEnvironment(config), [isAgy(config) ? 'OAR_ANTIGRAVITY_BIN' : 'OAR_CLAUDE_BIN']: config.executable },
     })
-    return installation ?? { kind: 'unsupported', reason: 'the runtime exposes no installation probe' }
   } catch {
     // Native installation errors can quote environment values; keep the stage only.
     throw new NativeExecutionError('installation', 'probe-failed')
+  }
+  if (isAgy(config) && installation?.kind === 'available'
+    && (installation.via !== 'executable' || installation.command !== config.executable)) {
+    throw new NativeExecutionError('installation', 'executable-mismatch')
+  }
+  return installation ?? { kind: 'unsupported', reason: 'the runtime exposes no installation probe' }
+}
+
+/** Refuse native selection drift before dispatch and before recording successful settlement. */
+function assertNativeSelection(config: ExecutionConfig, session: OarSession, stage: 'startup' | 'resume' | 'dispatch' | 'turn'): void {
+  if (isAgy(config) && (session.model().value !== config.model || session.effort().value !== config.effort)) {
+    throw new NativeExecutionError(stage, 'native-selection-mismatch')
   }
 }
 
@@ -506,8 +577,8 @@ function resolveNativeToolAllowlist(rules: readonly string[] | undefined): reado
   return [...normalized].sort()
 }
 
-/** The preset-scoped OAR Claude step executor, one instance per Agent. */
-class OarClaudeStepExecutor implements AgentStepExecutor {
+/** The shared preset-scoped OAR native step executor, one instance per Agent. */
+class OarNativeStepExecutor implements AgentStepExecutor {
   private activation: NativeActivation | undefined
   private disposed = false
   /** Aborted by dispose() so an in-flight execute releases its resources. */
@@ -524,7 +595,7 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
 
   constructor(
     private readonly ctx: Context,
-    private readonly config: Config,
+    private readonly config: ExecutionConfig,
     private readonly runtime: Runtime,
     private readonly evidenceProvider: string,
     private readonly nativeToolAllowlist: readonly string[],
@@ -544,6 +615,7 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
     this.resetPendingSteer()
     try {
       assertLive()
+      assertNativeSelection(this.config, native.session, 'dispatch')
       const state = await this.readState(agent.session)
       let reconciled
       try {
@@ -648,7 +720,10 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
       const unsubscribe = native.session.events((event) => {
         if (event.agentPath.length === 0 && event.kind === 'text_delta') streamed += event.text
       }, { cursor: { sessionId: native.session.id, afterSeq: admitted.seq } })
-      this.steerActive = true
+      // OAR's Antigravity ACP steers supersede the active prompt and may report
+      // input_dropped after admission. Leave those messages in DSH's durable
+      // next-step inbox rather than claiming them as consumed by this turn.
+      this.steerActive = !isAgy(this.config)
       this.steerFailure = undefined
       this.steerChain = Promise.resolve()
       const stopNext = input.onNextStep(() => {
@@ -698,6 +773,7 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
       if (outcome.kind === 'handled') {
         throw new NativeExecutionError('turn', 'handled-without-model-turn')
       }
+      assertNativeSelection(this.config, native.session, 'turn')
       const settled = settledOutcome(outcome)
       await this.settleAssistant(agent, input, streamed, false)
       return settled
@@ -818,7 +894,7 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
       signal.throwIfAborted()
     }
     const binding = readNativeBinding(await this.readState(agent.session))
-    if (binding !== null && !bindingMatchesConfig(binding, {
+    if (binding !== null && !bindingMatchesConfig(binding, isAgy(this.config) ? this.config : {
       instance: this.config.instance,
       executable: this.config.executable,
       configDir: this.config.configDir,
@@ -872,13 +948,13 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
         env: nativeEnvironment(this.config),
         // OAR validates the mode, adds `--permission-prompts none`, and with an
         // explicit mode never adds its default `--dangerously-skip-permissions`.
-        launchArgs: [
+        ...isAgy(this.config) ? {} : { launchArgs: [
           '--permission-mode', this.config.permissionMode,
           // `--permission-prompts none` denies anything that would prompt, so
           // pre-approve exactly the served Team tools; never a wildcard.
           ...allowedTools,
         ],
-        userConfiguration: this.config.userConfiguration,
+        userConfiguration: this.config.userConfiguration },
         ...this.config.model === undefined ? {} : { model: this.config.model },
         ...this.config.effort === undefined ? {} : { effort: this.config.effort },
         ...served === undefined ? {} : { mcpServers: [served.server] },
@@ -892,8 +968,22 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
         this.config.timeoutMs,
       )
       assertLive()
+      if (binding !== null && session.id !== binding.nativeSessionId) {
+        throw new NativeExecutionError('resume', 'native-session-mismatch')
+      }
+      // OAR confirms Antigravity config-option updates through native ACP.
+      assertNativeSelection(this.config, session, binding === null ? 'startup' : 'resume')
       if (binding === null) {
-        const record: NativeAgentBinding = {
+        const record: NativeAgentBinding = isAgy(this.config) ? {
+          version: NATIVE_EXECUTION_EVENT_VERSION,
+          runtime: 'antigravity',
+          instance: this.config.instance,
+          nativeSessionId: session.id,
+          executable: this.config.executable,
+          permissionMode: this.config.permissionMode,
+          model: this.config.model,
+          effort: this.config.effort,
+        } : {
           version: NATIVE_EXECUTION_EVENT_VERSION,
           runtime: 'claude',
           instance: this.config.instance,
@@ -964,6 +1054,22 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
       await served.close()
       throw new NativeExecutionError('startup', 'unsafe-mcp-transport')
     }
+    if (isAgy(this.config)) {
+      try {
+        const bridge = await wrapAgyMcp(served.server)
+        return {
+          server: bridge.server,
+          serverName,
+          toolNames: descriptors.map(descriptor => descriptor.name),
+          async close() {
+            try { await bridge.close() } finally { await served.close() }
+          },
+        }
+      } catch (error: unknown) {
+        await served.close()
+        throw error
+      }
+    }
     return { ...served, serverName, toolNames: descriptors.map(descriptor => descriptor.name) }
   }
 
@@ -989,16 +1095,16 @@ class OarClaudeStepExecutor implements AgentStepExecutor {
 /**
  * Preset-owned executor service. The preset registry shares one service
  * instance across every Agent selecting the preset, so this wrapper owns one
- * `OarClaudeStepExecutor` per exact Agent and disposes it with that Agent's
+ * `OarNativeStepExecutor` per exact Agent and disposes it with that Agent's
  * scope; preset unload disposes the remaining executors.
  */
-class OarClaudeExecutorService implements AgentStepExecutor {
-  private readonly executors = new Map<Agent, OarClaudeStepExecutor>()
+class OarNativeExecutorService implements AgentStepExecutor {
+  private readonly executors = new Map<Agent, OarNativeStepExecutor>()
   private projection: Promise<ProjectionHandle<NativeOarExecutionState>> | undefined
 
   constructor(
     private readonly ctx: Context,
-    private readonly config: Config,
+    private readonly config: ExecutionConfig,
     private readonly runtime: Runtime,
     private readonly evidenceProvider: string,
     private readonly nativeToolAllowlist: readonly string[],
@@ -1007,7 +1113,7 @@ class OarClaudeExecutorService implements AgentStepExecutor {
   async execute(agent: Agent, input: AgentStepExecutionInput): Promise<AgentStepExecutionOutcome> {
     let executor = this.executors.get(agent)
     if (executor === undefined) {
-      executor = new OarClaudeStepExecutor(
+      executor = new OarNativeStepExecutor(
         this.ctx,
         this.config,
         this.runtime,
@@ -1097,7 +1203,32 @@ export function createOarClaudeExecutor(
       throw new Error(`experimental-subagent-oar-execution: timeoutMs must be no greater than ${MAX_TIMER_DELAY_MS}`)
     }
   }
-  return new OarClaudeExecutorService(ctx, config, runtime, config.evidenceProvider ?? 'native-claude', resolveNativeToolAllowlist(config.nativeToolAllowlist))
+  return new OarNativeExecutorService(ctx, config, runtime, config.evidenceProvider ?? 'native-claude', resolveNativeToolAllowlist(config.nativeToolAllowlist))
+}
+
+/** Validate runtime configuration values without relying on their declared literal types. */
+function assertAgyPolicy(config: { readonly permissionMode: unknown; readonly model: unknown; readonly effort: unknown }): void {
+  if (config.permissionMode !== 'dangerously-skip-permissions' || config.model !== 'gemini-4-neon'
+    || (config.effort !== 'high' && config.effort !== 'xhigh')) throw new Error('invalid Antigravity execution policy')
+}
+
+/**
+ * Create the shared native executor with runtime-specific startup validation.
+ * @param ctx - preset owner.
+ * @param config - explicit native runtime policy.
+ * @param runtime - selected OAR runtime; no inference provider is involved.
+ * @returns lifecycle-owned executor.
+ */
+export function createOarNativeExecutor(ctx: Context, config: ExecutionConfig, runtime: Runtime): OarClaudeExecutor {
+  if (!isAgy(config)) return createOarClaudeExecutor(ctx, config, runtime)
+  if (!isAbsolute(config.executable) || config.instance.trim() === '') throw new Error('invalid Antigravity instance or executable')
+  assertAgyPolicy(config)
+  if (runtime.id !== 'antigravity') throw new Error('Antigravity runtime required')
+  if (config.timeoutMs !== undefined) {
+    assertPositiveFinite('subagent-oar-execution', 'timeoutMs', config.timeoutMs)
+    if (config.timeoutMs > MAX_TIMER_DELAY_MS) throw new Error('Antigravity timeoutMs exceeds timer range')
+  }
+  return new OarNativeExecutorService(ctx, config, runtime, 'native-antigravity', [])
 }
 
 /** The preset-scoped executor handle, including lifecycle and registration readiness. */
@@ -1113,8 +1244,8 @@ export interface OarClaudeExecutor extends AgentStepExecutor {
  * @param ctx - the preset group context that owns the executor and its native process.
  * @param config - configured instance, executable, authentication directory, and permission policy.
  */
-export async function apply(ctx: Context, config: Config): Promise<void> {
-  const executor = createOarClaudeExecutor(ctx, config, defaultRuntimes.require('claude'))
+export async function apply(ctx: Context, config: ExecutionConfig): Promise<void> {
+  const executor = createOarNativeExecutor(ctx, config, defaultRuntimes.require(isAgy(config) ? 'antigravity' : 'claude'))
   await executor.ready()
   ctx.provide('agentStepExecutor', executor)
   ctx.effect(() => () => executor.dispose(), 'experimental-subagent-oar-execution.dispose()')
